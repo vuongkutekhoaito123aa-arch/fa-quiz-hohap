@@ -4,7 +4,7 @@
 // ============================================================================
 
 window.HOHAP_DATA = {
-  // Home page subject cards matching the FA Quiz reference visual design
+  // Home page subject cards — only Hô Hấp
   homeSubjects: [
     {
       id: "hohap",
@@ -15,69 +15,6 @@ window.HOHAP_DATA = {
       available: true,
       badge: "15 tài liệu",
       footerText: "7 thư mục con • Lý thuyết →"
-    },
-    {
-      id: "ky-sinh-trung",
-      school: "Y THÁI BÌNH",
-      title: "Ký Sinh Trùng",
-      color: "#6A42C2",
-      icon: "parasite",
-      available: false,
-      footerText: "Sắp ra mắt"
-    },
-    {
-      id: "sinh-di-truyen",
-      school: "Y ĐÀ NẴNG",
-      title: "Thực hành Sinh Di Truyền",
-      color: "#8477B5",
-      icon: "genetics",
-      available: false,
-      footerText: "Sắp ra mắt"
-    },
-    {
-      id: "y-hoc-hat-nhan",
-      school: "Y QUỐC GIA HÀ NỘI",
-      title: "Y học hạt nhân",
-      color: "#C44900",
-      icon: "scanner",
-      available: false,
-      footerText: "Sắp ra mắt"
-    },
-    {
-      id: "xac-suat-thong-ke",
-      school: "Y PHAN CHÂU TRINH",
-      title: "Xác suất thống kê",
-      color: "#7C8B67",
-      icon: "dice",
-      available: false,
-      footerText: "Sắp ra mắt"
-    },
-    {
-      id: "tam-ly-dao-duc",
-      school: "Y NGUYỄN TẤT THÀNH",
-      title: "Tâm Lý - Đạo Đức",
-      color: "#009E0F",
-      icon: "heartbrain",
-      available: false,
-      footerText: "Sắp ra mắt"
-    },
-    {
-      id: "giai-phau-sinh-ly",
-      school: "CĐYT HÀ NỘI",
-      title: "Giải Phẫu & Sinh Lý",
-      color: "#00B8D9",
-      icon: "stethoscope",
-      available: false,
-      footerText: "Sắp ra mắt"
-    },
-    {
-      id: "module-s13",
-      school: "Y HÀ NỘI",
-      title: "Module S1.3",
-      color: "#5E460E",
-      icon: "microscope",
-      available: false,
-      footerText: "Sắp ra mắt"
     }
   ],
 

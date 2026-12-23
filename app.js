@@ -420,7 +420,8 @@
       })
       .join("");
 
-    root.innerHTML = `<section class="subject-grid" aria-label="Danh sách môn học">${cardsHtml}</section>`;
+    const singleCls = DATA.homeSubjects.length === 1 ? " single-card" : "";
+    root.innerHTML = `<section class="subject-grid${singleCls}" aria-label="Danh sách môn học">${cardsHtml}</section>`;
 
     root.querySelectorAll(".subject-card").forEach((card) => {
       const handler = () => {
