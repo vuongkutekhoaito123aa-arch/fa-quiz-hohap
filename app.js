@@ -1359,6 +1359,7 @@
                     class="q-option-btn ${optCls}"
                     data-uid="${item.uid}"
                     data-opt="${oi}"
+                    ${isAnswered ? "disabled" : ""}
                   >
                     <span class="q-opt-letter">${letters[oi] || oi + 1}</span>
                     <span>${escapeHtml(optText)}</span>
@@ -1385,16 +1386,16 @@
                 : "";
 
             return `
-              <article class="q-card ${cardCls}">
+              <article class="q-card ${cardCls}" data-card-uid="${item.uid}">
                 <div class="q-card-head">
-                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <div class="q-card-badges" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span class="q-number-badge">Câu ${globalNum}</span>
                     ${lessonFilters ? `<span class="q-source-tag" style="color:var(--brand-purple); font-weight:700;">${escapeHtml(item.lessonCode)}</span>` : ""}
                     ${
                       wrongInfo
-                        ? `<span class="retry-pill-badge">⚠️ Đã sai ${wrongInfo.count} lần</span>`
+                        ? `<span class="retry-pill-badge" data-status-badge="${item.uid}">⚠️ Đã sai ${wrongInfo.count} lần</span>`
                         : isRetry && session.masteredInSession[item.uid]
-                          ? `<span class="retry-pill-badge is-clean">✓ Đã khắc phục</span>`
+                          ? `<span class="retry-pill-badge is-clean" data-status-badge="${item.uid}">✓ Đã khắc phục</span>`
                           : ""
                     }
                   </div>
@@ -1402,7 +1403,7 @@
                 </div>
                 <div class="q-text">${escapeHtml(item.q)}</div>
                 <div class="q-options">${optsHtml}</div>
-                ${explainHtml}
+                <div class="q-explain-slot" data-explain-slot="${item.uid}">${explainHtml}</div>
               </article>
             `;
           })
@@ -1423,12 +1424,12 @@
     container.innerHTML = `
       <div class="quiz-workspace">
         <div class="quiz-stats-bar">
-          <div class="quiz-metrics">
+          <div class="quiz-metrics" id="q-metrics-bar">
             <span class="metric-pill accent">📝 ${session.mockMode ? "Thi thử 20 câu" : `Tổng ${poolForStats.length} câu`}</span>
-            <span class="metric-pill">Đã làm: ${answeredCount}/${poolForStats.length}</span>
-            <span class="metric-pill good">✓ Đúng: ${correctCount}</span>
-            <span class="metric-pill bad">✕ Sai: ${wrongCount}</span>
-            ${answeredCount > 0 ? `<span class="metric-pill accent">🎯 ${accuracy}%</span>` : ""}
+            <span class="metric-pill" data-metric="answered">Đã làm: ${answeredCount}/${poolForStats.length}</span>
+            <span class="metric-pill good" data-metric="correct">✓ Đúng: ${correctCount}</span>
+            <span class="metric-pill bad" data-metric="wrong">✕ Sai: ${wrongCount}</span>
+            <span class="metric-pill accent" data-metric="acc" style="${answeredCount > 0 ? "" : "display:none;"}">🎯 ${accuracy}%</span>
           </div>
 
           <div class="quiz-controls">
@@ -1468,17 +1469,80 @@
       </div>
     `;
 
-    // Bind option selection
+    // Helper to update metrics bar + wrong chip counter in-place (zero flicker)
+    function updateStatsInPlace() {
+      let aCnt = 0;
+      let cCnt = 0;
+      let wCnt = 0;
+      poolForStats.forEach((it) => {
+        const p = session.answers[it.uid];
+        if (p !== undefined) {
+          aCnt++;
+          if (p === it.ans) cCnt++;
+          else wCnt++;
+        }
+      });
+      const acc = aCnt > 0 ? Math.round((cCnt / aCnt) * 100) : 0;
+      const mBar = container.querySelector("#q-metrics-bar");
+      if (mBar) {
+        const elA = mBar.querySelector('[data-metric="answered"]');
+        const elC = mBar.querySelector('[data-metric="correct"]');
+        const elW = mBar.querySelector('[data-metric="wrong"]');
+        const elAcc = mBar.querySelector('[data-metric="acc"]');
+        if (elA) elA.textContent = `Đã làm: ${aCnt}/${poolForStats.length}`;
+        if (elC) elC.textContent = `✓ Đúng: ${cCnt}`;
+        if (elW) elW.textContent = `✕ Sai: ${wCnt}`;
+        if (elAcc) {
+          elAcc.textContent = `🎯 ${acc}%`;
+          elAcc.style.display = aCnt > 0 ? "" : "none";
+        }
+      }
+      const wrongChip = container.querySelector('.chip-filter[data-qwrong="1"]');
+      if (wrongChip) {
+        wrongChip.textContent = `❌ Sai lượt này (${wCnt})`;
+      }
+    }
+
+    function bindExplainToggleInSlot(slotEl, item) {
+      const tBtn = slotEl.querySelector(".q-explain-toggle-btn[data-toggle-exp]");
+      if (!tBtn) return;
+      tBtn.addEventListener("click", () => {
+        session.expandedExplain[item.uid] = !session.expandedExplain[item.uid];
+        const picked = session.answers[item.uid];
+        const isW = picked !== undefined && picked !== item.ans;
+        const isC = picked !== undefined && picked === item.ans;
+        if (session.expandedExplain[item.uid]) {
+          slotEl.innerHTML = renderExplanationBox(item, picked, isW, isRetry && isC);
+        } else {
+          slotEl.innerHTML = `
+            <div class="q-explain-toggle-row">
+              ${isRetry && isC ? `<span style="margin-right:auto; font-size:13px; font-weight:700; color:#15803d;">✓ Chính xác! Đã gỡ khỏi danh sách câu sai.</span>` : ""}
+              <button type="button" class="q-explain-toggle-btn" data-toggle-exp="${item.uid}">
+                💡 Xem giải thích &amp; trích dẫn sách
+              </button>
+            </div>
+          `;
+          bindExplainToggleInSlot(slotEl, item);
+        }
+      });
+    }
+
+    // Bind option selection — LOCKED once picked, updated in-place with ZERO re-render flicker
     container.querySelectorAll(".q-option-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const uid = btn.getAttribute("data-uid");
+        // Lock: do not allow changing answer once already answered
+        if (session.answers[uid] !== undefined) return;
+
         const optIdx = parseInt(btn.getAttribute("data-opt"), 10);
         const item = session.items.find((x) => x.uid === uid);
         if (!item) return;
 
         session.answers[uid] = optIdx;
+        const isWrong = optIdx !== item.ans;
+        const isCorrect = !isWrong;
 
-        if (optIdx !== item.ans) {
+        if (isWrong) {
           recordWrongAnswer(uid, optIdx);
           delete session.masteredInSession[uid];
         } else if (isRetry) {
@@ -1486,18 +1550,76 @@
           session.masteredInSession[uid] = true;
         }
 
+        // Update only this question card in place (no full innerHTML replace -> no flicker!)
+        const card = container.querySelector(`.q-card[data-card-uid="${uid}"]`);
+        if (card) {
+          card.classList.remove("is-correct", "is-wrong");
+          card.classList.add(isCorrect ? "is-correct" : "is-wrong");
+
+          card.querySelectorAll(".q-option-btn").forEach((optBtn) => {
+            const oi = parseInt(optBtn.getAttribute("data-opt"), 10);
+            optBtn.disabled = true;
+            optBtn.classList.remove("opt-correct", "opt-wrong");
+            if (oi === item.ans) {
+              optBtn.classList.add("opt-correct");
+            } else if (oi === optIdx && isWrong) {
+              optBtn.classList.add("opt-wrong");
+            }
+          });
+
+          // Update status badge on card header
+          const badgeWrap = card.querySelector(".q-card-badges");
+          if (badgeWrap) {
+            let statusEl = badgeWrap.querySelector(`[data-status-badge="${uid}"]`);
+            const wInfo = state.wrongBank[uid];
+            if (wInfo) {
+              if (!statusEl) {
+                statusEl = document.createElement("span");
+                statusEl.setAttribute("data-status-badge", uid);
+                badgeWrap.appendChild(statusEl);
+              }
+              statusEl.className = "retry-pill-badge";
+              statusEl.textContent = `⚠️ Đã sai ${wInfo.count} lần`;
+            } else if (isRetry && isCorrect) {
+              if (!statusEl) {
+                statusEl = document.createElement("span");
+                statusEl.setAttribute("data-status-badge", uid);
+                badgeWrap.appendChild(statusEl);
+              }
+              statusEl.className = "retry-pill-badge is-clean";
+              statusEl.textContent = "✓ Đã khắc phục";
+            }
+          }
+
+          // Update explanation slot in place
+          const slotEl = card.querySelector(`[data-explain-slot="${uid}"]`);
+          if (slotEl) {
+            if (isWrong) {
+              slotEl.innerHTML = renderExplanationBox(item, optIdx, true, false);
+            } else {
+              slotEl.innerHTML = `
+                <div class="q-explain-toggle-row">
+                  ${isRetry ? `<span style="margin-right:auto; font-size:13px; font-weight:700; color:#15803d;">✓ Chính xác! Đã gỡ khỏi danh sách câu sai.</span>` : ""}
+                  <button type="button" class="q-explain-toggle-btn" data-toggle-exp="${uid}">
+                    💡 Xem giải thích &amp; trích dẫn sách
+                  </button>
+                </div>
+              `;
+              bindExplainToggleInSlot(slotEl, item);
+            }
+          }
+        }
+
+        updateStatsInPlace();
         if (onWrongBankChange) onWrongBankChange();
-        renderQuizWorkspace(container, config);
       });
     });
 
-    // Bind manual explanation toggles
-    container.querySelectorAll(".q-explain-toggle-btn[data-toggle-exp]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const uid = btn.getAttribute("data-toggle-exp");
-        session.expandedExplain[uid] = !session.expandedExplain[uid];
-        renderQuizWorkspace(container, config);
-      });
+    // Bind manual explanation toggles on already-rendered cards
+    container.querySelectorAll(".q-explain-slot").forEach((slotEl) => {
+      const uid = slotEl.getAttribute("data-explain-slot");
+      const item = session.items.find((x) => x.uid === uid);
+      if (item) bindExplainToggleInSlot(slotEl, item);
     });
 
     // Bind controls

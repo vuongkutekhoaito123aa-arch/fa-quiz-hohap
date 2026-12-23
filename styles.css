@@ -1510,7 +1510,7 @@ kbd {
 }
 
 .quiz-workspace {
-  animation: fadeSlideUp 0.22s ease both;
+  display: block;
 }
 
 .quiz-stats-bar {
@@ -1694,6 +1694,15 @@ kbd {
   background: #faf9ff;
 }
 
+.q-option-btn:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.q-option-btn:disabled:not(.opt-correct):not(.opt-wrong) {
+  opacity: 0.72;
+}
+
 .q-opt-letter {
   width: 26px;
   height: 26px;
@@ -1828,7 +1837,6 @@ kbd {
   background: #fffbeb;
   border: 1.5px solid #fde68a;
   border-left: 5px solid #f59e0b;
-  animation: fadeSlideUp 0.2s ease both;
 }
 
 .q-explain-box.is-wrong-alert {
