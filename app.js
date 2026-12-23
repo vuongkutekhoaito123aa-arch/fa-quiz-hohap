@@ -2,7 +2,7 @@
 // FA Quiz — Module Hô Hấp Application Logic
 // Features:
 //  - 7 Subfolders & 15 Lessons from E:\Hohap\Lý thuyết (Summary + PDF + Split)
-//  - 1,140 Filtered MCQs from E:\Hohap\Quiz with Explanations & Textbook Citations
+//  - 3,247 Filtered MCQs (2,606 lesson + 641 review/exam) with Explanations & Textbook Citations
 //  - Persistent Wrong-Answer Bank (localStorage) + Dedicated "Làm lại quiz sai"
 //    inside EVERY section (Hô Hấp, every Subfolder, and every Lesson)
 // ============================================================================
@@ -12,6 +12,7 @@
 
   const DATA = window.HOHAP_DATA;
   const QUIZ = window.HOHAP_QUIZ || {};
+  const REVIEW_SETS = window.HOHAP_REVIEW_SETS || [];
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
@@ -121,6 +122,9 @@
     getSortedAllLessons().forEach((l) => {
       all.push(...getWrongQuestionsForLesson(l.id));
     });
+    REVIEW_SETS.forEach((st) => {
+      all.push(...getWrongQuestionsForReviewSet(st.id));
+    });
     // Sort most-missed / most-recent first
     all.sort((a, b) => {
       const wa = state.wrongBank[a.uid] || { count: 0, updatedAt: 0 };
@@ -185,7 +189,35 @@
   }
 
   function getTotalQuizCount() {
-    return DATA.lessons.reduce((sum, l) => sum + ((QUIZ[l.id] || []).length), 0);
+    const lessonTotal = DATA.lessons.reduce((sum, l) => sum + ((QUIZ[l.id] || []).length), 0);
+    const reviewTotal = REVIEW_SETS.reduce((sum, st) => sum + ((st.items || []).length), 0);
+    return lessonTotal + reviewTotal;
+  }
+
+  function getReviewSetById(setId) {
+    return REVIEW_SETS.find((st) => st.id === setId);
+  }
+
+  function getReviewSetQuiz(setId) {
+    const st = getReviewSetById(setId);
+    if (!st) return [];
+    return (st.items || []).map((item, idx) => ({
+      uid: `exam_${setId}_${idx}`,
+      lessonId: item.refLid || "bai1",
+      lessonCode: st.title,
+      q: item.q,
+      opts: item.opts,
+      ans: item.ans,
+      source: item.source,
+      exp: item.exp || "",
+      quote: item.quote || "",
+      ref: item.ref || "",
+      refLid: item.refLid || "bai1"
+    }));
+  }
+
+  function getWrongQuestionsForReviewSet(setId) {
+    return getReviewSetQuiz(setId).filter((q) => Boolean(state.wrongBank[q.uid]));
   }
 
   function getOrCreateQuizSession(scopeKey, baseQuestions, isRetry) {
@@ -351,6 +383,9 @@
     if (parts[0] === "hohap") {
       return { view: "hohap", sub: parts[1] || null };
     }
+    if (parts[0] === "exam" && parts[1]) {
+      return { view: "exam", id: parts[1], sub: parts[2] || "quiz" };
+    }
     if (parts[0] === "folder" && parts[1]) {
       return { view: "folder", id: parts[1], sub: parts[2] || "lessons" };
     }
@@ -384,9 +419,12 @@
       renderHome(root);
     } else if (route.view === "hohap") {
       if (route.sub === "retry") state.hohapTab = "retry";
+      else if (route.sub === "exams") state.hohapTab = "exams";
       else if (route.sub === "all") state.hohapTab = "all";
-      else if (state.hohapTab === "retry" && !route.sub) state.hohapTab = "folders";
+      else if ((state.hohapTab === "retry" || state.hohapTab === "exams") && !route.sub) state.hohapTab = "folders";
       renderHohap(root);
+    } else if (route.view === "exam") {
+      renderExamSet(root, route.id, route.sub);
     } else if (route.view === "folder") {
       if (route.sub === "quiz") state.folderTab = "quiz";
       else if (route.sub === "retry") state.folderTab = "retry";
@@ -455,7 +493,7 @@
           navigate("#hohap");
         } else {
           showToast(
-            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 1.140 câu Trắc nghiệm!",
+            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 3.247 câu Trắc nghiệm!",
             "Mở Hô Hấp",
             () => navigate("#hohap")
           );
@@ -523,6 +561,9 @@
           <button type="button" class="seg-btn ${state.hohapTab === "all" ? "active" : ""}" data-tab="all">
             📄 Tất cả bài học (${totalLessons})
           </button>
+          <button type="button" class="seg-btn ${state.hohapTab === "exams" ? "active" : ""}" data-tab="exams">
+            📝 Đề ôn tập (${REVIEW_SETS.length})
+          </button>
           <button type="button" class="seg-btn is-retry-tab ${state.hohapTab === "retry" ? "active" : ""}" data-tab="retry">
             🔁 Làm lại quiz sai (${wrongList.length})
           </button>
@@ -556,6 +597,7 @@
         const t = btn.getAttribute("data-tab");
         state.hohapTab = t;
         if (t === "retry") navigate("#hohap/retry");
+        else if (t === "exams") navigate("#hohap/exams");
         else if (t === "all") navigate("#hohap/all");
         else navigate("#hohap");
       });
@@ -588,6 +630,60 @@
           .filter((x) => x.count > 0)
           .map((x) => ({ id: x.id, label: `${x.code} (${x.count})` }))
       });
+      return;
+    }
+
+    if (state.hohapTab === "exams") {
+      const matchedSets = REVIEW_SETS.filter((st) => {
+        if (!q) return true;
+        return st.title.toLowerCase().includes(q) || st.group.toLowerCase().includes(q);
+      });
+      if (!matchedSets.length) {
+        slot.innerHTML = `<div class="empty-state">Không tìm thấy đề ôn tập nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
+      } else {
+        const groups = ["Đề thi tổng hợp", "Ôn tập phân môn"];
+        slot.innerHTML = groups
+          .map((gName) => {
+            const gItems = matchedSets.filter((st) => st.group === gName);
+            if (!gItems.length) return "";
+            const cards = gItems
+              .map((st) => {
+                const wCnt = getWrongQuestionsForReviewSet(st.id).length;
+                return `
+                  <article class="exam-set-card" data-exam-id="${st.id}" tabindex="0" role="button">
+                    <div class="exam-set-top">
+                      <span class="exam-group-pill">${escapeHtml(st.group)}</span>
+                      <span class="exam-count-pill">📝 ${st.count} câu</span>
+                    </div>
+                    <h3 class="exam-set-title">${escapeHtml(st.title)}</h3>
+                    <div class="exam-set-foot">
+                      <span>Nguồn: faquiz-y-thai-binh</span>
+                      ${wCnt > 0 ? `<span class="exam-wrong-pill">🔁 ${wCnt} câu sai</span>` : `<span class="exam-go-link">Làm bài →</span>`}
+                    </div>
+                  </article>
+                `;
+              })
+              .join("");
+            return `
+              <div class="exam-group-block">
+                <h2 class="exam-group-heading">${gName === "Đề thi tổng hợp" ? "🏆" : "📚"} ${escapeHtml(gName)} (${gItems.length} đề)</h2>
+                <div class="exam-set-grid">${cards}</div>
+              </div>
+            `;
+          })
+          .join("");
+
+        slot.querySelectorAll(".exam-set-card").forEach((card) => {
+          const go = () => navigate(`#exam/${card.getAttribute("data-exam-id")}`);
+          card.addEventListener("click", go);
+          card.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              go();
+            }
+          });
+        });
+      }
       return;
     }
 
@@ -686,6 +782,91 @@
           .join("")}</div>`;
       }
       bindLessonCardClicks(slot);
+    }
+  }
+
+  function renderExamSet(root, setId, subTab) {
+    const st = getReviewSetById(setId);
+    if (!st) {
+      navigate("#hohap/exams");
+      return;
+    }
+    const questions = getReviewSetQuiz(setId);
+    const wrongList = getWrongQuestionsForReviewSet(setId);
+    const isRetryTab = subTab === "retry";
+
+    root.innerHTML = `
+      <nav class="breadcrumbs" aria-label="Đường dẫn">
+        <a href="#home">Trang chủ</a>
+        <span class="sep">›</span>
+        <a href="#hohap">Hô Hấp</a>
+        <span class="sep">›</span>
+        <a href="#hohap/exams">Đề ôn tập</a>
+        <span class="sep">›</span>
+        <span class="current">${escapeHtml(st.title)}</span>
+      </nav>
+
+      <section class="module-hero">
+        <div>
+          <div class="module-hero-eyebrow">${escapeHtml(st.group)} • FAQUIZ Y DƯỢC THÁI BÌNH</div>
+          <h1 class="module-hero-title">${escapeHtml(st.title)}</h1>
+          <p class="module-hero-desc">Trắc nghiệm đầy đủ ${questions.length} câu, tự động khóa đáp án sau khi chọn, tự cuộn xuống câu tiếp theo và lưu lại các câu sai để ôn lại.</p>
+        </div>
+        <div class="hero-stats">
+          <div class="stat-box">
+            <strong>${questions.length}</strong>
+            <span>Câu hỏi</span>
+          </div>
+          <div class="stat-box is-wrong">
+            <strong id="exam-hero-wrong">${wrongList.length}</strong>
+            <span>Câu sai</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="hohap-toolbar">
+        <div class="segmented-control" role="tablist">
+          <button type="button" class="seg-btn ${!isRetryTab ? "active" : ""}" id="exam-tab-quiz">
+            📝 Làm bài (${questions.length})
+          </button>
+          <button type="button" class="seg-btn is-retry-tab ${isRetryTab ? "active" : ""}" id="exam-tab-retry">
+            🔁 Làm lại câu sai (${wrongList.length})
+          </button>
+        </div>
+        <a href="#hohap/exams" class="action-btn">← Danh sách đề ôn tập</a>
+      </div>
+
+      <div id="exam-body-slot"></div>
+    `;
+
+    document.getElementById("exam-tab-quiz").addEventListener("click", () => navigate(`#exam/${setId}/quiz`));
+    document.getElementById("exam-tab-retry").addEventListener("click", () => navigate(`#exam/${setId}/retry`));
+
+    const slot = document.getElementById("exam-body-slot");
+    const syncExamWrong = () => {
+      const cnt = getWrongQuestionsForReviewSet(setId).length;
+      const heroW = document.getElementById("exam-hero-wrong");
+      const tabR = document.getElementById("exam-tab-retry");
+      if (heroW) heroW.textContent = String(cnt);
+      if (tabR) tabR.textContent = `🔁 Làm lại câu sai (${cnt})`;
+    };
+
+    if (isRetryTab) {
+      renderRetryWorkspace(slot, {
+        scopeKey: `retry:exam:${setId}`,
+        scopeTitle: st.title,
+        getFreshWrong: () => getWrongQuestionsForReviewSet(setId),
+        fallbackQuizHash: `#exam/${setId}/quiz`,
+        lessonFilters: []
+      });
+    } else {
+      renderQuizWorkspace(slot, {
+        scopeKey: `exam:${setId}`,
+        questions,
+        lessonFilters: [],
+        isRetry: false,
+        onWrongBankChange: syncExamWrong
+      });
     }
   }
 
