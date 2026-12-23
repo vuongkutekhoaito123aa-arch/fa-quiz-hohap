@@ -100,10 +100,11 @@ button {
 }
 
 .brand-text {
-  font-size: 27px;
+  font-size: 22px;
   font-weight: 800;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.4px;
   line-height: 1;
+  white-space: nowrap;
 }
 
 .brand-fa {
@@ -2052,6 +2053,9 @@ kbd {
 @media (max-width: 760px) {
   .topbar-inner {
     padding: 0 16px;
+  }
+  .brand-text {
+    font-size: 17px;
   }
   .nav-link:first-child {
     display: none;
