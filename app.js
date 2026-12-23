@@ -1,0 +1,1838 @@
+// ============================================================================
+// FA Quiz — Module Hô Hấp Application Logic
+// Features:
+//  - 7 Subfolders & 15 Lessons from E:\Hohap\Lý thuyết (Summary + PDF + Split)
+//  - 1,322 Filtered MCQs from E:\Hohap\Quiz with Explanations & Textbook Citations
+//  - Persistent Wrong-Answer Bank (localStorage) + Dedicated "Làm lại quiz sai"
+//    inside EVERY section (Hô Hấp, every Subfolder, and every Lesson)
+// ============================================================================
+
+(function () {
+  "use strict";
+
+  const DATA = window.HOHAP_DATA;
+  const QUIZ = window.HOHAP_QUIZ || {};
+  const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
+  const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
+
+  const state = {
+    hohapTab: "folders", // "folders" | "all" | "retry"
+    hohapQuery: "",
+    folderTab: "lessons", // "lessons" | "quiz" | "retry"
+    readerMode: "summary", // "summary" | "pdf" | "split" | "quiz" | "retry"
+    darkReader: false,
+    fontSize: 15,
+    completed: new Set(loadJson(STORAGE_DONE_KEY, [])),
+    // Map uid -> { count: number, lastPicked: number, updatedAt: number }
+    wrongBank: loadJson(STORAGE_WRONG_KEY, {}),
+    quizSessions: {}
+  };
+
+  function loadJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function saveCompleted() {
+    try {
+      localStorage.setItem(STORAGE_DONE_KEY, JSON.stringify([...state.completed]));
+    } catch {
+      // Ignore storage issues
+    }
+    updateTopBadges();
+  }
+
+  function saveWrongBank() {
+    try {
+      localStorage.setItem(STORAGE_WRONG_KEY, JSON.stringify(state.wrongBank));
+    } catch {
+      // Ignore storage issues
+    }
+    updateTopBadges();
+  }
+
+  function recordWrongAnswer(uid, pickedIdx) {
+    const prev = state.wrongBank[uid];
+    state.wrongBank[uid] = {
+      count: prev ? prev.count + 1 : 1,
+      lastPicked: pickedIdx,
+      updatedAt: Date.now()
+    };
+    saveWrongBank();
+  }
+
+  function removeWrongAnswer(uid) {
+    if (state.wrongBank[uid]) {
+      delete state.wrongBank[uid];
+      saveWrongBank();
+    }
+  }
+
+  function clearWrongInScope(uids) {
+    uids.forEach((uid) => {
+      delete state.wrongBank[uid];
+    });
+    saveWrongBank();
+  }
+
+  function getWrongCountAll() {
+    return Object.keys(state.wrongBank).length;
+  }
+
+  function getWrongQuestionsForLesson(lessonId) {
+    return getLessonQuiz(lessonId).filter((q) => Boolean(state.wrongBank[q.uid]));
+  }
+
+  function getWrongQuestionsForFolder(folder) {
+    return getFolderQuiz(folder).filter((q) => Boolean(state.wrongBank[q.uid]));
+  }
+
+  function getWrongQuestionsAll() {
+    const all = [];
+    getSortedAllLessons().forEach((l) => {
+      all.push(...getWrongQuestionsForLesson(l.id));
+    });
+    // Sort most-missed / most-recent first
+    all.sort((a, b) => {
+      const wa = state.wrongBank[a.uid] || { count: 0, updatedAt: 0 };
+      const wb = state.wrongBank[b.uid] || { count: 0, updatedAt: 0 };
+      if (wb.count !== wa.count) return wb.count - wa.count;
+      return wb.updatedAt - wa.updatedAt;
+    });
+    return all;
+  }
+
+  function toggleLessonDone(lessonId) {
+    if (state.completed.has(lessonId)) {
+      state.completed.delete(lessonId);
+      showToast("Đã bỏ đánh dấu hoàn thành bài học.");
+    } else {
+      state.completed.add(lessonId);
+      showToast("Tuyệt vời! Đã đánh dấu hoàn thành bài học.");
+    }
+    saveCompleted();
+    render();
+  }
+
+  function updateTopBadges() {
+    const badge = document.getElementById("nav-progress-badge");
+    if (badge) {
+      badge.textContent = `${state.completed.size}/${DATA.lessons.length}`;
+    }
+    const wrongCount = getWrongCountAll();
+    const wBadge = document.getElementById("nav-wrong-badge");
+    const wPill = document.getElementById("nav-wrong-pill");
+    if (wBadge) wBadge.textContent = String(wrongCount);
+    if (wPill) wPill.classList.toggle("is-zero", wrongCount === 0);
+  }
+
+  // --------------------------------------------------------------------------
+  // Quiz Data Helpers
+  // --------------------------------------------------------------------------
+  function getLessonQuiz(lessonId) {
+    const raw = QUIZ[lessonId] || [];
+    const lesson = getLessonById(lessonId);
+    return raw.map((item, idx) => ({
+      uid: `${lessonId}_${idx}`,
+      lessonId,
+      lessonCode: lesson ? lesson.code : lessonId,
+      q: item.q,
+      opts: item.opts,
+      ans: item.ans,
+      source: item.source,
+      exp: item.exp || "",
+      quote: item.quote || "",
+      ref: item.ref || "",
+      refLid: item.refLid || lessonId
+    }));
+  }
+
+  function getFolderQuiz(folder) {
+    const list = [];
+    folder.lessonIds.forEach((lid) => {
+      list.push(...getLessonQuiz(lid));
+    });
+    return list;
+  }
+
+  function getTotalQuizCount() {
+    return DATA.lessons.reduce((sum, l) => sum + ((QUIZ[l.id] || []).length), 0);
+  }
+
+  function getOrCreateQuizSession(scopeKey, baseQuestions, isRetry) {
+    if (!state.quizSessions[scopeKey]) {
+      state.quizSessions[scopeKey] = {
+        items: baseQuestions.slice(),
+        answers: {}, // uid -> selected option index
+        expandedExplain: {}, // uid -> boolean (manual toggle on right answers)
+        masteredInSession: {}, // uid -> true (for retry mode)
+        revealAll: false,
+        filterLesson: "all",
+        onlyWrong: false,
+        mockMode: false,
+        query: "",
+        page: 1,
+        perPage: 20
+      };
+    } else if (isRetry) {
+      // In retry mode, merge any newly missed questions into the active retry session
+      const existingSet = new Set(state.quizSessions[scopeKey].items.map((x) => x.uid));
+      baseQuestions.forEach((bq) => {
+        if (!existingSet.has(bq.uid)) {
+          state.quizSessions[scopeKey].items.unshift(bq);
+        }
+      });
+    }
+    return state.quizSessions[scopeKey];
+  }
+
+  function resetRetrySession(scopeKey, freshQuestions) {
+    delete state.quizSessions[scopeKey];
+    return getOrCreateQuizSession(scopeKey, freshQuestions, true);
+  }
+
+  // --------------------------------------------------------------------------
+  // Crisp White Line-Art SVG Icon Library
+  // --------------------------------------------------------------------------
+  const ICONS = {
+    lungs: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M64 16v34"/>
+        <path d="M56 24h16M56 34h16"/>
+        <path d="M64 50L44 64M64 50L84 64"/>
+        <path d="M44 64c-6 5-10 13-11 22M84 64c6 5 10 13 11 22"/>
+        <path d="M48 40c-14 0-28 14-31 37-2 16 3 31 16 31 11 0 19-6 21-15V50c0-6-2-10-6-10Z"/>
+        <path d="M80 40c14 0 28 14 31 37 2 16-3 31-16 31-11 0-19-6-21-15V50c0-6 2-10 6-10Z"/>
+      </svg>`,
+    parasite: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M45 34c9-10 24-12 31-5 6 6 2 16-7 22-8 5-16 14-14 28 2 13 11 20 19 26 7 5 4 14-4 14-12 0-27-14-30-35-3-19 2-38 5-50Z"/>
+        <path d="M22 65c8-8 20-5 22 4 2 8-5 16-14 14-9-2-14-12-8-18Z"/>
+        <path d="M85 60c9-6 21-2 22 8 1 11-9 23-20 22-9-1-12-12-7-20 2-4 3-8 5-10Z"/>
+        <circle cx="62" cy="36" r="2.5" fill="currentColor" stroke="none"/>
+        <circle cx="54" cy="64" r="2.5" fill="currentColor" stroke="none"/>
+        <circle cx="58" cy="86" r="2.5" fill="currentColor" stroke="none"/>
+        <circle cx="94" cy="72" r="2.5" fill="currentColor" stroke="none"/>
+        <circle cx="32" cy="73" r="2.5" fill="currentColor" stroke="none"/>
+      </svg>`,
+    genetics: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="66" cy="62" r="40" stroke-dasharray="10 6"/>
+        <circle cx="66" cy="62" r="34"/>
+        <path d="M26 106c9-11 17-12 22-20 4-6 10-12 16-16"/>
+        <ellipse cx="72" cy="60" rx="8" ry="12" transform="rotate(38 72 60)"/>
+      </svg>`,
+    scanner: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="84" cy="68" r="28"/>
+        <circle cx="84" cy="68" r="14"/>
+        <path d="M18 82h58v12H18z"/>
+        <path d="M24 76c4-6 12-7 18-4l22 10"/>
+        <circle cx="28" cy="66" r="6"/>
+        <path d="M28 94v16M68 94v16M16 110h96"/>
+        <circle cx="44" cy="34" r="14"/>
+        <circle cx="44" cy="34" r="3" fill="currentColor" stroke="none"/>
+        <path d="M44 20v7M32 41l6-4M56 41l-6-4"/>
+      </svg>`,
+    dice: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="26" y="34" width="76" height="72" rx="14"/>
+        <path d="M32 36l10-14h44l10 14"/>
+        <circle cx="46" cy="54" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="82" cy="54" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="64" cy="70" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="46" cy="86" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="82" cy="86" r="5" fill="currentColor" stroke="none"/>
+      </svg>`,
+    heartbrain: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M64 104S24 79 24 49c0-14 11-25 24-25 8 0 13 4 16 10 3-6 8-10 16-10 13 0 24 11 24 25 0 30-40 55-40 55Z"/>
+        <path d="M42 58h11l6-14 10 26 7-12h10"/>
+      </svg>`,
+    stethoscope: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M36 22v26c0 16 12 28 26 28s26-12 26-28V22"/>
+        <path d="M30 22h12M82 22h12"/>
+        <path d="M62 76v14c0 12 10 20 22 20s20-8 20-20V68"/>
+        <circle cx="104" cy="58" r="10"/>
+      </svg>`,
+    microscope: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M52 22l18 8-16 36-18-8 16-36Z"/>
+        <path d="M64 46c22 4 36 22 36 44 0 7-2 14-5 20"/>
+        <path d="M30 82h42M24 110h80"/>
+        <circle cx="64" cy="48" r="6"/>
+      </svg>`,
+    wind: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 48h58c10 0 16-6 16-14s-6-14-14-14c-7 0-12 4-14 10"/>
+        <path d="M18 68h78c10 0 16 6 16 14s-6 14-14 14c-7 0-12-4-14-10"/>
+        <path d="M18 88h42c8 0 14 5 14 12s-6 12-12 12"/>
+      </svg>`,
+    activity: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="16" y="24" width="96" height="80" rx="16"/>
+        <path d="M26 66h18l11-26 16 48 11-22h20"/>
+      </svg>`,
+    flask: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M46 20h36"/>
+        <path d="M52 20v30L26 94c-4 7 1 16 10 16h56c9 0 14-9 10-16L76 50V20"/>
+        <path d="M38 78h52"/>
+        <circle cx="56" cy="94" r="3" fill="currentColor" stroke="none"/>
+        <circle cx="74" cy="90" r="4" fill="currentColor" stroke="none"/>
+      </svg>`,
+    pill: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M42 86l44-44a22 22 0 1 0-31-31L26 40a22 22 0 1 0 31 31"/>
+        <rect x="26" y="42" width="76" height="44" rx="22" transform="rotate(-45 64 64)"/>
+        <path d="M49 49l30 30"/>
+      </svg>`,
+    xray: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="20" y="18" width="88" height="92" rx="14"/>
+        <path d="M64 34v60"/>
+        <path d="M44 44c8 4 32 4 40 0M40 58c10 4 38 4 48 0M42 72c9 4 35 4 44 0M48 86c7 3 25 3 32 0"/>
+      </svg>`
+  };
+
+  function getFolderById(folderId) {
+    return DATA.folders.find((f) => f.id === folderId);
+  }
+
+  function getLessonById(lessonId) {
+    return DATA.lessons.find((l) => l.id === lessonId);
+  }
+
+  function getLessonsInFolder(folder) {
+    return folder.lessonIds.map(getLessonById).filter(Boolean);
+  }
+
+  function getSortedAllLessons() {
+    return [...DATA.lessons].sort((a, b) => a.order - b.order);
+  }
+
+  // --------------------------------------------------------------------------
+  // Router
+  // --------------------------------------------------------------------------
+  function parseRoute() {
+    const hash = (window.location.hash || "#home").replace(/^#/, "");
+    const parts = hash.split("/").filter(Boolean);
+    if (!parts.length || parts[0] === "home") return { view: "home" };
+    if (parts[0] === "hohap") {
+      return { view: "hohap", sub: parts[1] || null };
+    }
+    if (parts[0] === "folder" && parts[1]) {
+      return { view: "folder", id: parts[1], sub: parts[2] || "lessons" };
+    }
+    if (parts[0] === "lesson" && parts[1]) {
+      return { view: "lesson", id: parts[1], sub: parts[2] || null };
+    }
+    return { view: "home" };
+  }
+
+  function navigate(hash) {
+    if (window.location.hash === hash) {
+      render();
+    } else {
+      window.location.hash = hash;
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Views Rendering
+  // --------------------------------------------------------------------------
+  function render() {
+    const root = document.getElementById("app-root");
+    const route = parseRoute();
+
+    const navHohap = document.getElementById("nav-hohap");
+    if (navHohap) {
+      navHohap.classList.toggle("active", route.view !== "home");
+    }
+
+    if (route.view === "home") {
+      renderHome(root);
+    } else if (route.view === "hohap") {
+      if (route.sub === "retry") state.hohapTab = "retry";
+      else if (route.sub === "all") state.hohapTab = "all";
+      else if (state.hohapTab === "retry" && !route.sub) state.hohapTab = "folders";
+      renderHohap(root);
+    } else if (route.view === "folder") {
+      if (route.sub === "quiz") state.folderTab = "quiz";
+      else if (route.sub === "retry") state.folderTab = "retry";
+      else state.folderTab = "lessons";
+      renderFolder(root, route.id);
+    } else if (route.view === "lesson") {
+      if (route.sub === "quiz") state.readerMode = "quiz";
+      else if (route.sub === "retry") state.readerMode = "retry";
+      else if (route.sub === "pdf") state.readerMode = "pdf";
+      else if (route.sub === "summary") state.readerMode = "summary";
+      renderLesson(root, route.id);
+    }
+
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function renderHome(root) {
+    const totalQuiz = getTotalQuizCount();
+    const wrongAll = getWrongCountAll();
+
+    const cardsHtml = DATA.homeSubjects
+      .map((subj) => {
+        const isLive = subj.available;
+        const doneCount = state.completed.size;
+        let footerLabel = subj.footerText;
+        if (subj.id === "hohap") {
+          if (wrongAll > 0) {
+            footerLabel = `${totalQuiz} câu Quiz • 🔁 ${wrongAll} câu sai →`;
+          } else if (doneCount > 0) {
+            footerLabel = `Đã học ${doneCount}/${DATA.lessons.length} • ${totalQuiz} câu Quiz →`;
+          } else {
+            footerLabel = `7 thư mục • ${totalQuiz} câu Trắc nghiệm →`;
+          }
+        }
+
+        return `
+          <article
+            class="subject-card ${isLive ? "is-featured" : "is-soon"}"
+            style="background-color: ${subj.color};"
+            data-subject-id="${subj.id}"
+            tabindex="0"
+            role="button"
+            aria-label="${subj.title} — ${subj.school}"
+          >
+            ${
+              isLive
+                ? `<span class="card-badge-live"><span class="live-dot"></span>${subj.badge} + Quiz</span>`
+                : ""
+            }
+            <div class="subject-school">${subj.school}</div>
+            <h2 class="subject-title">${subj.title}</h2>
+            <div class="subject-icon" aria-hidden="true">${ICONS[subj.icon] || ICONS.lungs}</div>
+            <div class="subject-footer-pill">${footerLabel}</div>
+          </article>
+        `;
+      })
+      .join("");
+
+    root.innerHTML = `<section class="subject-grid" aria-label="Danh sách môn học">${cardsHtml}</section>`;
+
+    root.querySelectorAll(".subject-card").forEach((card) => {
+      const handler = () => {
+        const id = card.getAttribute("data-subject-id");
+        if (id === "hohap") {
+          navigate("#hohap");
+        } else {
+          showToast(
+            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 1.322 câu Trắc nghiệm!",
+            "Mở Hô Hấp",
+            () => navigate("#hohap")
+          );
+        }
+      };
+      card.addEventListener("click", handler);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handler();
+        }
+      });
+    });
+  }
+
+  function renderHohap(root) {
+    const totalLessons = DATA.lessons.length;
+    const totalFolders = DATA.folders.length;
+    const totalQuiz = getTotalQuizCount();
+    const wrongList = getWrongQuestionsAll();
+    const doneCount = state.completed.size;
+    const q = state.hohapQuery.trim().toLowerCase();
+
+    root.innerHTML = `
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="#home">Trang chủ</a>
+        <span class="breadcrumb-sep">/</span>
+        <span class="breadcrumb-current">Hô Hấp</span>
+      </nav>
+
+      <section class="module-hero">
+        <div class="module-hero-left">
+          <div class="module-hero-icon" aria-hidden="true">${ICONS.lungs}</div>
+          <div>
+            <span class="module-eyebrow">Y THÁI BÌNH • HOHAP / LÝ THUYẾT &amp; QUIZ</span>
+            <h1>Module Hô Hấp</h1>
+            <p>Tổng hợp <strong>15 tài liệu Lý thuyết</strong> và <strong>${totalQuiz.toLocaleString("vi-VN")} câu Trắc nghiệm đã lọc</strong>. Chọn sai sẽ tự động hiện <strong>giải thích + trích dẫn sách giáo trình</strong> và lưu vào mục <strong>Làm lại quiz sai</strong> ở mọi phân môn &amp; bài học.</p>
+          </div>
+        </div>
+        <div class="module-hero-stats">
+          <div class="stat-chip">
+            <strong>${totalFolders}</strong>
+            <span>Thư mục con</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${totalQuiz}</strong>
+            <span>Câu Quiz</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${wrongList.length}</strong>
+            <span>Quiz cần ôn lại</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${doneCount}/${totalLessons}</strong>
+            <span>Đã học</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="hohap-toolbar">
+        <div class="segmented-control" role="tablist" aria-label="Chế độ hiển thị">
+          <button type="button" class="seg-btn ${state.hohapTab === "folders" ? "active" : ""}" data-tab="folders">
+            📁 Thư mục con (${totalFolders})
+          </button>
+          <button type="button" class="seg-btn ${state.hohapTab === "all" ? "active" : ""}" data-tab="all">
+            📄 Tất cả bài học (${totalLessons})
+          </button>
+          <button type="button" class="seg-btn is-retry-tab ${state.hohapTab === "retry" ? "active" : ""}" data-tab="retry">
+            🔁 Làm lại quiz sai (${wrongList.length})
+          </button>
+        </div>
+
+        ${
+          state.hohapTab !== "retry"
+            ? `
+          <div class="inline-search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7.5"/>
+              <path d="M20 20L16.5 16.5"/>
+            </svg>
+            <input
+              type="text"
+              id="hohap-filter-input"
+              placeholder="Lọc theo tên bài, thư mục, file (bai1.pdf...)"
+              value="${escapeHtml(state.hohapQuery)}"
+            />
+          </div>
+        `
+            : ""
+        }
+      </div>
+
+      <div id="hohap-body-slot"></div>
+    `;
+
+    root.querySelectorAll(".seg-btn[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = btn.getAttribute("data-tab");
+        state.hohapTab = t;
+        if (t === "retry") navigate("#hohap/retry");
+        else if (t === "all") navigate("#hohap/all");
+        else navigate("#hohap");
+      });
+    });
+
+    const filterInput = document.getElementById("hohap-filter-input");
+    if (filterInput) {
+      filterInput.addEventListener("input", (e) => {
+        state.hohapQuery = e.target.value;
+        const pos = filterInput.selectionStart;
+        renderHohap(root);
+        const refreshed = document.getElementById("hohap-filter-input");
+        if (refreshed) {
+          refreshed.focus();
+          refreshed.setSelectionRange(pos, pos);
+        }
+      });
+    }
+
+    const slot = document.getElementById("hohap-body-slot");
+
+    if (state.hohapTab === "retry") {
+      renderRetryWorkspace(slot, {
+        scopeKey: "retry:hohap",
+        scopeTitle: "Toàn bộ Module Hô Hấp",
+        getFreshWrong: () => getWrongQuestionsAll(),
+        fallbackQuizHash: "#folder/giai-phau-mo-phoi/quiz",
+        lessonFilters: getSortedAllLessons()
+          .map((l) => ({ id: l.id, count: getWrongQuestionsForLesson(l.id).length, code: l.code }))
+          .filter((x) => x.count > 0)
+          .map((x) => ({ id: x.id, label: `${x.code} (${x.count})` }))
+      });
+      return;
+    }
+
+    if (state.hohapTab === "folders") {
+      const matchedFolders = DATA.folders.filter((folder) => {
+        if (!q) return true;
+        const lessons = getLessonsInFolder(folder);
+        return (
+          folder.name.toLowerCase().includes(q) ||
+          folder.description.toLowerCase().includes(q) ||
+          lessons.some(
+            (l) =>
+              l.title.toLowerCase().includes(q) ||
+              l.fileName.toLowerCase().includes(q) ||
+              l.summary.toLowerCase().includes(q)
+          )
+        );
+      });
+
+      if (!matchedFolders.length) {
+        slot.innerHTML = `<div class="empty-state">Không tìm thấy thư mục nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
+      } else {
+        slot.innerHTML = `<div class="folder-grid">${matchedFolders
+          .map((folder) => {
+            const lessons = getLessonsInFolder(folder);
+            const folderQuizCount = getFolderQuiz(folder).length;
+            const folderWrongCount = getWrongQuestionsForFolder(folder).length;
+            const doneInFolder = lessons.filter((l) => state.completed.has(l.id)).length;
+            const pct = Math.round((doneInFolder / Math.max(lessons.length, 1)) * 100);
+            const chips = lessons
+              .map((l) => `<span class="file-chip" title="${escapeHtml(l.title)}">${escapeHtml(l.fileName)}</span>`)
+              .join("");
+
+            return `
+              <article
+                class="folder-card"
+                style="background-color: ${folder.color};"
+                data-folder-id="${folder.id}"
+                tabindex="0"
+                role="button"
+                aria-label="Thư mục ${folder.name} gồm ${lessons.length} tài liệu và ${folderQuizCount} câu trắc nghiệm"
+              >
+                <div class="folder-top-row">
+                  <div class="folder-icon-wrap" aria-hidden="true">${ICONS[folder.icon] || ICONS.lungs}</div>
+                  <span class="folder-count-badge">📁 ${lessons.length} bài • 📝 ${folderQuizCount} câu</span>
+                </div>
+                <div class="folder-eyebrow">${folder.eyebrow}</div>
+                <h2 class="folder-title">${folder.name}</h2>
+                <p class="folder-desc">${folder.description}</p>
+                <div class="folder-files-preview">
+                  ${chips}
+                  <span class="file-chip" style="background: rgba(253, 224, 71, 0.25); color: #fef08a;">📝 Trắc nghiệm (${folderQuizCount})</span>
+                  ${
+                    folderWrongCount > 0
+                      ? `<span class="file-chip" style="background: rgba(239, 68, 68, 0.85); color: #ffffff;">🔁 Câu sai (${folderWrongCount})</span>`
+                      : ""
+                  }
+                </div>
+                <div class="folder-progress-bar" title="Đã học ${doneInFolder}/${lessons.length} bài">
+                  <div class="folder-progress-fill" style="width: ${pct}%"></div>
+                </div>
+              </article>
+            `;
+          })
+          .join("")}</div>`;
+      }
+
+      slot.querySelectorAll(".folder-card").forEach((card) => {
+        const go = () => navigate(`#folder/${card.getAttribute("data-folder-id")}`);
+        card.addEventListener("click", go);
+        card.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            go();
+          }
+        });
+      });
+    } else {
+      const matchedLessons = getSortedAllLessons().filter((l) => {
+        if (!q) return true;
+        const folder = getFolderById(l.folderId);
+        return (
+          l.title.toLowerCase().includes(q) ||
+          l.fileName.toLowerCase().includes(q) ||
+          l.code.toLowerCase().includes(q) ||
+          l.summary.toLowerCase().includes(q) ||
+          (folder && folder.name.toLowerCase().includes(q))
+        );
+      });
+
+      if (!matchedLessons.length) {
+        slot.innerHTML = `<div class="empty-state">Không tìm thấy bài học nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
+      } else {
+        slot.innerHTML = `<div class="lesson-grid">${matchedLessons
+          .map((lesson) => renderLessonCard(lesson, true))
+          .join("")}</div>`;
+      }
+      bindLessonCardClicks(slot);
+    }
+  }
+
+  function renderFolder(root, folderId) {
+    const folder = getFolderById(folderId);
+    if (!folder) {
+      navigate("#hohap");
+      return;
+    }
+
+    const lessons = getLessonsInFolder(folder);
+    const folderQuiz = getFolderQuiz(folder);
+    const folderWrong = getWrongQuestionsForFolder(folder);
+    const doneCount = lessons.filter((l) => state.completed.has(l.id)).length;
+
+    root.innerHTML = `
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="#home">Trang chủ</a>
+        <span class="breadcrumb-sep">/</span>
+        <a href="#hohap">Hô Hấp</a>
+        <span class="breadcrumb-sep">/</span>
+        <span class="breadcrumb-current">${folder.name}</span>
+      </nav>
+
+      <section class="module-hero" style="background: linear-gradient(135deg, ${folder.color} 0%, #273253 100%);">
+        <div class="module-hero-left">
+          <div class="module-hero-icon" aria-hidden="true">${ICONS[folder.icon] || ICONS.lungs}</div>
+          <div>
+            <span class="module-eyebrow">${folder.eyebrow}</span>
+            <h1>${folder.name}</h1>
+            <p>${folder.description}</p>
+          </div>
+        </div>
+        <div class="module-hero-stats">
+          <div class="stat-chip">
+            <strong>${lessons.length}</strong>
+            <span>Tài liệu</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${folderQuiz.length}</strong>
+            <span>Câu Trắc nghiệm</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${folderWrong.length}</strong>
+            <span>Câu sai</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${doneCount}/${lessons.length}</strong>
+            <span>Đã học</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="hohap-toolbar">
+        <div class="segmented-control" role="tablist" aria-label="Mục trong thư mục ${folder.name}">
+          <button type="button" class="seg-btn ${state.folderTab === "lessons" ? "active" : ""}" data-folder-tab="lessons">
+            📄 Tài liệu Lý thuyết (${lessons.length})
+          </button>
+          <button type="button" class="seg-btn ${state.folderTab === "quiz" ? "active" : ""}" data-folder-tab="quiz">
+            📝 Trắc nghiệm (${folderQuiz.length} câu)
+          </button>
+          <button type="button" class="seg-btn is-retry-tab ${state.folderTab === "retry" ? "active" : ""}" data-folder-tab="retry">
+            🔁 Làm lại quiz sai (${folderWrong.length})
+          </button>
+        </div>
+
+        <a href="#hohap" class="action-btn">← Quay lại thư mục Hô Hấp</a>
+      </div>
+
+      <div id="folder-body-slot"></div>
+    `;
+
+    root.querySelectorAll(".seg-btn[data-folder-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextTab = btn.getAttribute("data-folder-tab");
+        if (nextTab === "quiz") navigate(`#folder/${folder.id}/quiz`);
+        else if (nextTab === "retry") navigate(`#folder/${folder.id}/retry`);
+        else navigate(`#folder/${folder.id}`);
+      });
+    });
+
+    const slot = document.getElementById("folder-body-slot");
+
+    if (state.folderTab === "quiz") {
+      renderQuizWorkspace(slot, {
+        scopeKey: `folder:${folder.id}`,
+        title: `Trắc nghiệm — ${folder.name}`,
+        questions: folderQuiz,
+        isRetry: false,
+        onWrongBankChange: () => updateFolderWrongCounters(folder),
+        lessonFilters: lessons.map((l) => ({ id: l.id, label: `${l.code} (${getLessonQuiz(l.id).length})` }))
+      });
+    } else if (state.folderTab === "retry") {
+      renderRetryWorkspace(slot, {
+        scopeKey: `retry:folder:${folder.id}`,
+        scopeTitle: folder.name,
+        getFreshWrong: () => getWrongQuestionsForFolder(folder),
+        fallbackQuizHash: `#folder/${folder.id}/quiz`,
+        onWrongBankChange: () => updateFolderWrongCounters(folder),
+        lessonFilters: lessons
+          .map((l) => ({ id: l.id, count: getWrongQuestionsForLesson(l.id).length, code: l.code }))
+          .filter((x) => x.count > 0)
+          .map((x) => ({ id: x.id, label: `${x.code} (${x.count})` }))
+      });
+    } else {
+      slot.innerHTML = `
+        <section class="lesson-grid" aria-label="Danh sách bài học trong ${folder.name}">
+          ${lessons.map((lesson) => renderLessonCard(lesson, false)).join("")}
+          <article class="lesson-card quiz-highlight-card" id="folder-quiz-card" tabindex="0" role="button">
+            <div class="lesson-card-top">
+              <div class="lesson-tag-group">
+                <span class="lesson-code-pill" style="background-color: var(--brand-purple);">
+                  📝 Trắc nghiệm
+                </span>
+                <span class="lesson-file-pill">${folderQuiz.length} câu hỏi đã lọc</span>
+              </div>
+              <span class="quiz-pill-badge">Có giải thích &amp; trích dẫn</span>
+            </div>
+            <h3>Trắc nghiệm tổng hợp: ${folder.name}</h3>
+            <p class="lesson-card-summary">Luyện tập toàn bộ <strong>${folderQuiz.length} câu hỏi trắc nghiệm</strong> của các bài ${lessons.map((l) => l.code).join(", ")}. Chọn sai sẽ hiện ngay giải thích kèm trích dẫn nguyên văn từ giáo trình.</p>
+            <div class="lesson-card-footer">
+              <span>Chấm điểm tự động • Lưu tự động câu sai</span>
+              <span class="lesson-open-cta">Làm Trắc nghiệm ngay →</span>
+            </div>
+          </article>
+
+          <article class="lesson-card retry-highlight-card" id="folder-retry-card" tabindex="0" role="button">
+            <div class="lesson-card-top">
+              <div class="lesson-tag-group">
+                <span class="lesson-code-pill" style="background-color: #ef4444;">
+                  🔁 Làm lại quiz sai
+                </span>
+                <span class="retry-pill-badge ${folderWrong.length === 0 ? "is-clean" : ""}">
+                  ${folderWrong.length > 0 ? `${folderWrong.length} câu cần ôn lại` : "✓ Chưa có câu sai"}
+                </span>
+              </div>
+            </div>
+            <h3>Làm lại quiz sai: ${folder.name}</h3>
+            <p class="lesson-card-summary">Hỏi lại chính xác những câu hỏi bạn từng chọn nhầm trong <strong>${folder.name}</strong> (tự động ghi nhớ dù tắt trình duyệt). Trả lời đúng để gỡ khỏi danh sách sai!</p>
+            <div class="lesson-card-footer">
+              <span>Ghi nhớ lâu dài • Ôn đúng lỗ hổng kiến thức</span>
+              <span class="lesson-open-cta" style="color: #dc2626;">Vào làm lại ngay →</span>
+            </div>
+          </article>
+        </section>
+      `;
+
+      bindLessonCardClicks(slot);
+      const qCard = document.getElementById("folder-quiz-card");
+      if (qCard) {
+        const openQ = () => navigate(`#folder/${folder.id}/quiz`);
+        qCard.addEventListener("click", openQ);
+        qCard.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openQ();
+          }
+        });
+      }
+      const rCard = document.getElementById("folder-retry-card");
+      if (rCard) {
+        const openR = () => navigate(`#folder/${folder.id}/retry`);
+        rCard.addEventListener("click", openR);
+        rCard.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            openR();
+          }
+        });
+      }
+    }
+  }
+
+  function updateFolderWrongCounters(folder) {
+    const cnt = getWrongQuestionsForFolder(folder).length;
+    const retryTabBtn = document.querySelector('.seg-btn[data-folder-tab="retry"]');
+    if (retryTabBtn) retryTabBtn.textContent = `🔁 Làm lại quiz sai (${cnt})`;
+    const statChips = document.querySelectorAll(".module-hero-stats .stat-chip strong");
+    if (statChips.length >= 3) statChips[2].textContent = String(cnt);
+  }
+
+  function renderLessonCard(lesson, showFolderTag) {
+    const folder = getFolderById(lesson.folderId);
+    const isDone = state.completed.has(lesson.id);
+    const qCount = (QUIZ[lesson.id] || []).length;
+    const wCount = getWrongQuestionsForLesson(lesson.id).length;
+
+    return `
+      <article class="lesson-card" data-lesson-id="${lesson.id}" tabindex="0" role="button">
+        <div class="lesson-card-top">
+          <div class="lesson-tag-group">
+            <span class="lesson-code-pill" style="background-color: ${folder ? folder.color : "#3F69B8"};">
+              ${lesson.code}
+            </span>
+            <span class="lesson-file-pill">${escapeHtml(lesson.fileName)}</span>
+            ${
+              showFolderTag && folder
+                ? `<span class="lesson-file-pill" style="font-family: inherit;">${folder.name}</span>`
+                : ""
+            }
+          </div>
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            ${wCount > 0 ? `<span class="retry-pill-badge">🔁 ${wCount} sai</span>` : ""}
+            ${isDone ? `<span class="done-badge">✓ Đã học</span>` : `<span class="quiz-pill-badge">📝 ${qCount} câu</span>`}
+          </div>
+        </div>
+        <h3>${lesson.title}</h3>
+        <p class="lesson-card-summary">${lesson.summary}</p>
+        <div class="lesson-card-footer">
+          <span>${lesson.fileType} • ${lesson.pages} • ${qCount} câu Quiz</span>
+          <span class="lesson-open-cta">Đọc &amp; Trắc nghiệm →</span>
+        </div>
+      </article>
+    `;
+  }
+
+  function bindLessonCardClicks(container) {
+    container.querySelectorAll(".lesson-card[data-lesson-id]").forEach((card) => {
+      const go = () => {
+        if (state.readerMode === "quiz" || state.readerMode === "retry") {
+          state.readerMode = "summary";
+        }
+        navigate(`#lesson/${card.getAttribute("data-lesson-id")}`);
+      };
+      card.addEventListener("click", go);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          go();
+        }
+      });
+    });
+  }
+
+  function renderLesson(root, lessonId) {
+    const lesson = getLessonById(lessonId);
+    if (!lesson) {
+      navigate("#hohap");
+      return;
+    }
+
+    const folder = getFolderById(lesson.folderId);
+    const allLessons = getSortedAllLessons();
+    const idx = allLessons.findIndex((l) => l.id === lesson.id);
+    const prevLesson = idx > 0 ? allLessons[idx - 1] : null;
+    const nextLesson = idx < allLessons.length - 1 ? allLessons[idx + 1] : null;
+    const isDone = state.completed.has(lesson.id);
+    const lessonQuiz = getLessonQuiz(lesson.id);
+    const lessonWrong = getWrongQuestionsForLesson(lesson.id);
+
+    const tocHtml = `
+      <aside class="toc-sidebar" aria-label="Mục lục bài học">
+        <div class="toc-title">Mục lục bài học</div>
+        <ul class="toc-list">
+          <li><a href="javascript:void(0)" class="toc-link" data-scroll="sec-objectives">Mục tiêu học tập</a></li>
+          ${lesson.sections
+            .map(
+              (s) =>
+                `<li><a href="javascript:void(0)" class="toc-link" data-scroll="${s.id}">${s.heading}</a></li>`
+            )
+            .join("")}
+          ${
+            lesson.reviewQuestions && lesson.reviewQuestions.length
+              ? `<li><a href="javascript:void(0)" class="toc-link" data-scroll="sec-quiz">Câu hỏi lượng giá</a></li>`
+              : ""
+          }
+          <li>
+            <a href="javascript:void(0)" class="toc-link" id="toc-jump-quiz" style="color: var(--brand-purple); font-weight: 800; background: #ede9fe; margin-top: 6px;">
+              📝 Trắc nghiệm (${lessonQuiz.length} câu) →
+            </a>
+          </li>
+          <li>
+            <a href="javascript:void(0)" class="toc-link" id="toc-jump-retry" style="color: #dc2626; font-weight: 800; background: #fef2f2; margin-top: 4px;">
+              🔁 Làm lại quiz sai (${lessonWrong.length}) →
+            </a>
+          </li>
+        </ul>
+      </aside>
+    `;
+
+    const articleHtml = `
+      <article class="article-panel ${state.darkReader ? "dark-reader" : ""}" style="--reader-font-size: ${state.fontSize}px;">
+        <div class="objectives-box" id="sec-objectives">
+          <h2>Mục tiêu học tập</h2>
+          <ol>
+            ${lesson.objectives.map((obj) => `<li>${obj}</li>`).join("")}
+          </ol>
+        </div>
+
+        ${lesson.sections
+          .map(
+            (s) => `
+            <section class="article-section" id="${s.id}">
+              <h2>${s.heading}</h2>
+              ${s.html}
+            </section>
+          `
+          )
+          .join("")}
+
+        ${
+          lesson.reviewQuestions && lesson.reviewQuestions.length
+            ? `
+            <section class="quiz-box" id="sec-quiz">
+              <h2>Câu hỏi tự lượng giá (trong tài liệu gốc)</h2>
+              <ol>
+                ${lesson.reviewQuestions.map((q) => `<li>${q}</li>`).join("")}
+              </ol>
+            </section>
+          `
+            : ""
+        }
+      </article>
+    `;
+
+    const pdfHtml = `
+      <section class="pdf-panel" aria-label="Trình xem tài liệu gốc">
+        <div class="pdf-toolbar">
+          <span>📄 File gốc: <strong>${escapeHtml(lesson.fileName)}</strong> (${lesson.pages})</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a href="${lesson.pdfPath}" target="_blank" rel="noopener" class="action-btn">↗ Mở tab mới</a>
+            <a href="${lesson.downloadPath || lesson.pdfPath}" download class="action-btn is-primary">⬇ Tải tài liệu</a>
+          </div>
+        </div>
+        <iframe
+          class="pdf-frame"
+          src="${lesson.pdfPath}#view=FitH"
+          title="Tài liệu gốc ${escapeHtml(lesson.title)}"
+        ></iframe>
+      </section>
+    `;
+
+    let bodyLayout = "";
+    if (state.readerMode === "summary") {
+      bodyLayout = `<div class="reader-content-grid mode-summary">${tocHtml}${articleHtml}</div>`;
+    } else if (state.readerMode === "pdf") {
+      bodyLayout = `<div class="reader-content-grid mode-pdf">${pdfHtml}</div>`;
+    } else if (state.readerMode === "split") {
+      bodyLayout = `<div class="reader-content-grid mode-split">${articleHtml}${pdfHtml}</div>`;
+    } else {
+      bodyLayout = `<div id="lesson-quiz-slot"></div>`;
+    }
+
+    root.innerHTML = `
+      <div class="reader-shell">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="#home">Trang chủ</a>
+          <span class="breadcrumb-sep">/</span>
+          <a href="#hohap">Hô Hấp</a>
+          <span class="breadcrumb-sep">/</span>
+          <a href="#folder/${folder.id}">${folder.name}</a>
+          <span class="breadcrumb-sep">/</span>
+          <span class="breadcrumb-current">${lesson.code}</span>
+        </nav>
+
+        <header class="reader-header-card" style="background: linear-gradient(135deg, ${folder.color} 0%, #243054 100%);">
+          <div class="reader-header-top">
+            <div class="reader-meta-pills">
+              <span class="reader-pill reader-pill-yellow">${folder.name.toUpperCase()}</span>
+              <span class="reader-pill">${lesson.code}</span>
+              <span class="reader-pill">${escapeHtml(lesson.fileName)}</span>
+              <span class="reader-pill">${lesson.pages}</span>
+              <span class="reader-pill">📝 ${lessonQuiz.length} câu Trắc nghiệm</span>
+            </div>
+            <span class="reader-pill">${lesson.source}</span>
+          </div>
+          <h1>${lesson.title}</h1>
+          <p class="reader-subtitle">${lesson.summary}</p>
+        </header>
+
+        <div class="reader-controls-bar">
+          <div class="segmented-control" role="tablist" aria-label="Chế độ đọc tài liệu">
+            <button type="button" class="seg-btn ${state.readerMode === "summary" ? "active" : ""}" data-mode="summary">
+              📖 Tóm tắt
+            </button>
+            <button type="button" class="seg-btn ${state.readerMode === "pdf" ? "active" : ""}" data-mode="pdf">
+              📑 PDF gốc
+            </button>
+            <button type="button" class="seg-btn ${state.readerMode === "split" ? "active" : ""}" data-mode="split">
+              ◫ Chia đôi
+            </button>
+            <button type="button" class="seg-btn ${state.readerMode === "quiz" ? "active" : ""}" data-mode="quiz">
+              📝 Trắc nghiệm (${lessonQuiz.length})
+            </button>
+            <button type="button" class="seg-btn is-retry-tab ${state.readerMode === "retry" ? "active" : ""}" data-mode="retry">
+              🔁 Làm lại quiz sai (${lessonWrong.length})
+            </button>
+          </div>
+
+          <div class="reader-actions-right">
+            ${
+              state.readerMode === "summary" || state.readerMode === "split"
+                ? `
+                <button type="button" class="action-btn" id="font-dec-btn" title="Giảm cỡ chữ">A−</button>
+                <button type="button" class="action-btn" id="font-inc-btn" title="Tăng cỡ chữ">A+</button>
+                <button type="button" class="action-btn" id="toggle-dark-btn" title="Đổi nền đọc sáng/tối">
+                  ${state.darkReader ? "☀️ Nền sáng" : "🌙 Nền tối"}
+                </button>
+              `
+                : ""
+            }
+            <button type="button" class="action-btn ${isDone ? "is-done" : ""}" id="toggle-done-btn">
+              ${isDone ? "✓ Đã hoàn thành" : "○ Đánh dấu đã học"}
+            </button>
+          </div>
+        </div>
+
+        ${bodyLayout}
+
+        <footer class="reader-nav-footer">
+          ${
+            prevLesson
+              ? `<a href="#lesson/${prevLesson.id}" class="nav-lesson-btn">
+                  <span>← Bài trước (${prevLesson.code})</span>
+                  <strong>${prevLesson.title}</strong>
+                 </a>`
+              : `<div></div>`
+          }
+          ${
+            nextLesson
+              ? `<a href="#lesson/${nextLesson.id}" class="nav-lesson-btn next">
+                  <span>Bài tiếp theo (${nextLesson.code}) →</span>
+                  <strong>${nextLesson.title}</strong>
+                 </a>`
+              : `<div></div>`
+          }
+        </footer>
+      </div>
+    `;
+
+    root.querySelectorAll(".seg-btn[data-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.getAttribute("data-mode");
+        state.readerMode = mode;
+        if (mode === "quiz") navigate(`#lesson/${lesson.id}/quiz`);
+        else if (mode === "retry") navigate(`#lesson/${lesson.id}/retry`);
+        else renderLesson(root, lessonId);
+      });
+    });
+
+    root.querySelectorAll(".toc-link[data-scroll]").forEach((link) => {
+      link.addEventListener("click", () => {
+        const target = document.getElementById(link.getAttribute("data-scroll"));
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+
+    const tocJumpQuiz = document.getElementById("toc-jump-quiz");
+    if (tocJumpQuiz) {
+      tocJumpQuiz.addEventListener("click", () => navigate(`#lesson/${lesson.id}/quiz`));
+    }
+    const tocJumpRetry = document.getElementById("toc-jump-retry");
+    if (tocJumpRetry) {
+      tocJumpRetry.addEventListener("click", () => navigate(`#lesson/${lesson.id}/retry`));
+    }
+
+    const decBtn = document.getElementById("font-dec-btn");
+    const incBtn = document.getElementById("font-inc-btn");
+    const darkBtn = document.getElementById("toggle-dark-btn");
+    const doneBtn = document.getElementById("toggle-done-btn");
+
+    if (decBtn) {
+      decBtn.addEventListener("click", () => {
+        state.fontSize = Math.max(13, state.fontSize - 1);
+        renderLesson(root, lessonId);
+      });
+    }
+    if (incBtn) {
+      incBtn.addEventListener("click", () => {
+        state.fontSize = Math.min(20, state.fontSize + 1);
+        renderLesson(root, lessonId);
+      });
+    }
+    if (darkBtn) {
+      darkBtn.addEventListener("click", () => {
+        state.darkReader = !state.darkReader;
+        renderLesson(root, lessonId);
+      });
+    }
+    if (doneBtn) {
+      doneBtn.addEventListener("click", () => toggleLessonDone(lesson.id));
+    }
+
+    const updateLessonWrongTab = () => {
+      const cnt = getWrongQuestionsForLesson(lesson.id).length;
+      const btn = document.querySelector('.seg-btn[data-mode="retry"]');
+      if (btn) btn.textContent = `🔁 Làm lại quiz sai (${cnt})`;
+    };
+
+    if (state.readerMode === "quiz") {
+      const slot = document.getElementById("lesson-quiz-slot");
+      renderQuizWorkspace(slot, {
+        scopeKey: `lesson:${lesson.id}`,
+        title: `Trắc nghiệm — ${lesson.code}: ${lesson.title}`,
+        questions: lessonQuiz,
+        isRetry: false,
+        onWrongBankChange: updateLessonWrongTab,
+        lessonFilters: null
+      });
+    } else if (state.readerMode === "retry") {
+      const slot = document.getElementById("lesson-quiz-slot");
+      renderRetryWorkspace(slot, {
+        scopeKey: `retry:lesson:${lesson.id}`,
+        scopeTitle: `${lesson.code}: ${lesson.title}`,
+        getFreshWrong: () => getWrongQuestionsForLesson(lesson.id),
+        fallbackQuizHash: `#lesson/${lesson.id}/quiz`,
+        onWrongBankChange: updateLessonWrongTab,
+        lessonFilters: null
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Dedicated "Làm lại quiz sai" Workspace
+  // --------------------------------------------------------------------------
+  function renderRetryWorkspace(container, cfg) {
+    const freshWrong = cfg.getFreshWrong();
+    const session = getOrCreateQuizSession(cfg.scopeKey, freshWrong, true);
+
+    if (session.items.length === 0) {
+      container.innerHTML = `
+        <div class="retry-empty-state">
+          <h3>🎉 Không có câu quiz sai nào trong “${escapeHtml(cfg.scopeTitle)}”!</h3>
+          <p>Mỗi khi bạn chọn nhầm đáp án ở mục <strong>Trắc nghiệm</strong>, hệ thống sẽ tự động hiển thị <strong>giải thích kèm trích dẫn giáo trình</strong> và lưu câu đó vào đây để bạn luyện lại cho đến khi thuộc hẳn.</p>
+          <a href="${cfg.fallbackQuizHash}" class="action-btn is-primary">📝 Sang mục Trắc nghiệm làm bài ngay →</a>
+        </div>
+      `;
+      return;
+    }
+
+    const masteredCount = Object.keys(session.masteredInSession).length;
+    const stillWrongCount = freshWrong.length;
+
+    container.innerHTML = `
+      <div class="retry-banner">
+        <div>
+          <h3>🔁 Làm lại quiz sai — ${escapeHtml(cfg.scopeTitle)}</h3>
+          <p>
+            Đang hỏi lại <strong>${session.items.length} câu</strong> bạn từng chọn sai.
+            Trả lời <strong>đúng</strong> sẽ tự động gỡ khỏi danh sách sai (${masteredCount > 0 ? `đã khắc phục ${masteredCount} câu trong lượt này, còn ${stillWrongCount} câu sai` : "chọn sai sẽ hiện lại giải thích & trích dẫn sách"}).
+          </p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="action-btn is-primary" id="retry-refresh-btn">🔄 Chỉ giữ các câu còn sai (${stillWrongCount})</button>
+          <button type="button" class="action-btn" id="retry-clear-all-btn">🗑️ Xóa danh sách sai mục này</button>
+        </div>
+      </div>
+      <div id="retry-inner-slot"></div>
+    `;
+
+    document.getElementById("retry-refresh-btn").addEventListener("click", () => {
+      const latest = cfg.getFreshWrong();
+      resetRetrySession(cfg.scopeKey, latest);
+      showToast(latest.length ? `Còn ${latest.length} câu sai cần ôn lại.` : "Tuyệt vời! Bạn đã khắc phục hết câu sai!");
+      renderRetryWorkspace(container, cfg);
+      if (cfg.onWrongBankChange) cfg.onWrongBankChange();
+    });
+
+    document.getElementById("retry-clear-all-btn").addEventListener("click", () => {
+      const uids = session.items.map((x) => x.uid);
+      clearWrongInScope(uids);
+      delete state.quizSessions[cfg.scopeKey];
+      showToast("Đã xóa danh sách câu sai trong mục này.");
+      renderRetryWorkspace(container, cfg);
+      if (cfg.onWrongBankChange) cfg.onWrongBankChange();
+    });
+
+    const innerSlot = document.getElementById("retry-inner-slot");
+    renderQuizWorkspace(innerSlot, {
+      scopeKey: cfg.scopeKey,
+      title: `Làm lại quiz sai — ${cfg.scopeTitle}`,
+      questions: session.items,
+      isRetry: true,
+      onWrongBankChange: () => {
+        // Update banner counters seamlessly
+        const latestCnt = cfg.getFreshWrong().length;
+        const refreshBtn = document.getElementById("retry-refresh-btn");
+        if (refreshBtn) refreshBtn.textContent = `🔄 Chỉ giữ các câu còn sai (${latestCnt})`;
+        if (cfg.onWrongBankChange) cfg.onWrongBankChange();
+        // Also update Hô Hấp retry tab if present
+        const hohapRetryTab = document.querySelector('.seg-btn[data-tab="retry"]');
+        if (hohapRetryTab) hohapRetryTab.textContent = `🔁 Làm lại quiz sai (${getWrongCountAll()})`;
+      },
+      lessonFilters: cfg.lessonFilters
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Interactive Trắc nghiệm Engine (with Explanations & Textbook Citations)
+  // --------------------------------------------------------------------------
+  function renderQuizWorkspace(container, config) {
+    const { scopeKey, questions, lessonFilters, isRetry, onWrongBankChange } = config;
+
+    if (!questions.length) {
+      container.innerHTML = `<div class="empty-state">Chưa có câu hỏi trắc nghiệm nào cho mục này.</div>`;
+      return;
+    }
+
+    const session = getOrCreateQuizSession(scopeKey, questions, isRetry);
+
+    const qLower = session.query.trim().toLowerCase();
+    let visible = session.items.filter((item) => {
+      if (session.filterLesson !== "all" && item.lessonId !== session.filterLesson) return false;
+      if (session.onlyWrong) {
+        const picked = session.answers[item.uid];
+        if (picked === undefined || picked === item.ans) return false;
+      }
+      if (qLower) {
+        const hay = (item.q + " " + item.opts.join(" ") + " " + item.source + " " + item.quote).toLowerCase();
+        if (!hay.includes(qLower)) return false;
+      }
+      return true;
+    });
+
+    if (session.mockMode) {
+      visible = visible.slice(0, 20);
+    }
+
+    let answeredCount = 0;
+    let correctCount = 0;
+    let wrongCount = 0;
+    const poolForStats = session.mockMode ? visible : session.items;
+    poolForStats.forEach((item) => {
+      const picked = session.answers[item.uid];
+      if (picked !== undefined) {
+        answeredCount++;
+        if (picked === item.ans) correctCount++;
+        else wrongCount++;
+      }
+    });
+    const accuracy = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+
+    const totalPages = Math.max(1, Math.ceil(visible.length / session.perPage));
+    if (session.page > totalPages) session.page = totalPages;
+    const startIdx = (session.page - 1) * session.perPage;
+    const pageItems = visible.slice(startIdx, startIdx + session.perPage);
+
+    const letters = ["A", "B", "C", "D", "E"];
+
+    const filterChipsHtml = lessonFilters && lessonFilters.length > 0
+      ? `
+        <div class="quiz-subfilters">
+          <button type="button" class="chip-filter ${session.filterLesson === "all" && !session.onlyWrong ? "active" : ""}" data-qfilter="all">
+            Tất cả (${session.items.length})
+          </button>
+          ${lessonFilters
+            .map(
+              (lf) => `
+              <button type="button" class="chip-filter ${session.filterLesson === lf.id ? "active" : ""}" data-qfilter="${lf.id}">
+                ${escapeHtml(lf.label)}
+              </button>
+            `
+            )
+            .join("")}
+          <button type="button" class="chip-filter ${session.onlyWrong ? "active" : ""}" data-qwrong="1">
+            ❌ Sai lượt này (${wrongCount})
+          </button>
+        </div>
+      `
+      : `
+        <div class="quiz-subfilters">
+          <button type="button" class="chip-filter ${!session.onlyWrong ? "active" : ""}" data-qwrong="0">
+            Tất cả (${session.items.length})
+          </button>
+          <button type="button" class="chip-filter ${session.onlyWrong ? "active" : ""}" data-qwrong="1">
+            ❌ Sai lượt này (${wrongCount})
+          </button>
+        </div>
+      `;
+
+    const questionsHtml = pageItems.length
+      ? pageItems
+          .map((item, idx) => {
+            const globalNum = startIdx + idx + 1;
+            const picked = session.answers[item.uid];
+            const isAnswered = picked !== undefined;
+            const isCorrect = isAnswered && picked === item.ans;
+            const isWrong = isAnswered && picked !== item.ans;
+            const cardCls = isAnswered ? (isCorrect ? "is-correct" : "is-wrong") : "";
+            const wrongInfo = state.wrongBank[item.uid];
+            const showExplain = isWrong || Boolean(session.expandedExplain[item.uid]);
+
+            const optsHtml = item.opts
+              .map((optText, oi) => {
+                let optCls = "";
+                if (isAnswered || session.revealAll) {
+                  if (oi === item.ans) {
+                    optCls = "opt-correct";
+                  } else if (isAnswered && oi === picked && picked !== item.ans) {
+                    optCls = "opt-wrong";
+                  }
+                }
+                return `
+                  <button
+                    type="button"
+                    class="q-option-btn ${optCls}"
+                    data-uid="${item.uid}"
+                    data-opt="${oi}"
+                  >
+                    <span class="q-opt-letter">${letters[oi] || oi + 1}</span>
+                    <span>${escapeHtml(optText)}</span>
+                  </button>
+                `;
+              })
+              .join("");
+
+            const explainHtml = showExplain
+              ? renderExplanationBox(item, picked, isWrong, isRetry && isCorrect)
+              : isCorrect || session.revealAll
+                ? `
+                  <div class="q-explain-toggle-row">
+                    ${
+                      isRetry && isCorrect
+                        ? `<span style="margin-right:auto; font-size:13px; font-weight:700; color:#15803d;">✓ Chính xác! Đã gỡ khỏi danh sách câu sai.</span>`
+                        : ""
+                    }
+                    <button type="button" class="q-explain-toggle-btn" data-toggle-exp="${item.uid}">
+                      💡 Xem giải thích &amp; trích dẫn sách
+                    </button>
+                  </div>
+                `
+                : "";
+
+            return `
+              <article class="q-card ${cardCls}">
+                <div class="q-card-head">
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span class="q-number-badge">Câu ${globalNum}</span>
+                    ${lessonFilters ? `<span class="q-source-tag" style="color:var(--brand-purple); font-weight:700;">${escapeHtml(item.lessonCode)}</span>` : ""}
+                    ${
+                      wrongInfo
+                        ? `<span class="retry-pill-badge">⚠️ Đã sai ${wrongInfo.count} lần</span>`
+                        : isRetry && session.masteredInSession[item.uid]
+                          ? `<span class="retry-pill-badge is-clean">✓ Đã khắc phục</span>`
+                          : ""
+                    }
+                  </div>
+                  <span class="q-source-tag">Nguồn: ${escapeHtml(item.source)}</span>
+                </div>
+                <div class="q-text">${escapeHtml(item.q)}</div>
+                <div class="q-options">${optsHtml}</div>
+                ${explainHtml}
+              </article>
+            `;
+          })
+          .join("")
+      : `<div class="empty-state">Không có câu hỏi nào phù hợp với bộ lọc hiện tại.</div>`;
+
+    const paginationHtml =
+      totalPages > 1
+        ? `
+        <div class="q-pagination">
+          <button type="button" class="action-btn" id="q-prev-page" ${session.page <= 1 ? "disabled" : ""}>← Trang trước</button>
+          <span class="q-page-info">Trang ${session.page} / ${totalPages} (${visible.length} câu)</span>
+          <button type="button" class="action-btn" id="q-next-page" ${session.page >= totalPages ? "disabled" : ""}>Trang sau →</button>
+        </div>
+      `
+        : "";
+
+    container.innerHTML = `
+      <div class="quiz-workspace">
+        <div class="quiz-stats-bar">
+          <div class="quiz-metrics">
+            <span class="metric-pill accent">📝 ${session.mockMode ? "Thi thử 20 câu" : `Tổng ${poolForStats.length} câu`}</span>
+            <span class="metric-pill">Đã làm: ${answeredCount}/${poolForStats.length}</span>
+            <span class="metric-pill good">✓ Đúng: ${correctCount}</span>
+            <span class="metric-pill bad">✕ Sai: ${wrongCount}</span>
+            ${answeredCount > 0 ? `<span class="metric-pill accent">🎯 ${accuracy}%</span>` : ""}
+          </div>
+
+          <div class="quiz-controls">
+            <button type="button" class="action-btn" id="q-shuffle-btn">🔀 Trộn đề</button>
+            ${
+              !isRetry
+                ? `<button type="button" class="action-btn ${session.mockMode ? "is-primary" : ""}" id="q-mock-btn">
+                    ${session.mockMode ? "✓ Đang thi thử 20 câu" : "🎯 Thi thử 20 câu"}
+                  </button>`
+                : ""
+            }
+            <button type="button" class="action-btn ${session.revealAll ? "is-primary" : ""}" id="q-reveal-btn">
+              ${session.revealAll ? "🙈 Ẩn đáp án" : "👁️ Hiện đáp án"}
+            </button>
+            <button type="button" class="action-btn" id="q-reset-btn">↺ Làm lại lượt này</button>
+          </div>
+        </div>
+
+        <div class="quiz-filter-row">
+          ${filterChipsHtml}
+          <div class="inline-search-box" style="max-width: 310px;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7.5"/>
+              <path d="M20 20L16.5 16.5"/>
+            </svg>
+            <input
+              type="text"
+              id="q-search-input"
+              placeholder="Tìm trong câu hỏi &amp; trích dẫn..."
+              value="${escapeHtml(session.query)}"
+            />
+          </div>
+        </div>
+
+        <div class="quiz-list">${questionsHtml}</div>
+        ${paginationHtml}
+      </div>
+    `;
+
+    // Bind option selection
+    container.querySelectorAll(".q-option-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const uid = btn.getAttribute("data-uid");
+        const optIdx = parseInt(btn.getAttribute("data-opt"), 10);
+        const item = session.items.find((x) => x.uid === uid);
+        if (!item) return;
+
+        session.answers[uid] = optIdx;
+
+        if (optIdx !== item.ans) {
+          recordWrongAnswer(uid, optIdx);
+          delete session.masteredInSession[uid];
+        } else if (isRetry) {
+          removeWrongAnswer(uid);
+          session.masteredInSession[uid] = true;
+        }
+
+        if (onWrongBankChange) onWrongBankChange();
+        renderQuizWorkspace(container, config);
+      });
+    });
+
+    // Bind manual explanation toggles
+    container.querySelectorAll(".q-explain-toggle-btn[data-toggle-exp]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const uid = btn.getAttribute("data-toggle-exp");
+        session.expandedExplain[uid] = !session.expandedExplain[uid];
+        renderQuizWorkspace(container, config);
+      });
+    });
+
+    // Bind controls
+    document.getElementById("q-shuffle-btn").addEventListener("click", () => {
+      shuffleInPlace(session.items);
+      session.page = 1;
+      showToast("Đã trộn ngẫu nhiên thứ tự câu hỏi!");
+      renderQuizWorkspace(container, config);
+    });
+
+    const mockBtn = document.getElementById("q-mock-btn");
+    if (mockBtn) {
+      mockBtn.addEventListener("click", () => {
+        session.mockMode = !session.mockMode;
+        session.page = 1;
+        if (session.mockMode) {
+          shuffleInPlace(session.items);
+          session.answers = {};
+          session.revealAll = false;
+          session.onlyWrong = false;
+          showToast("Đã tạo đề thi thử ngẫu nhiên 20 câu!");
+        }
+        renderQuizWorkspace(container, config);
+      });
+    }
+
+    document.getElementById("q-reveal-btn").addEventListener("click", () => {
+      session.revealAll = !session.revealAll;
+      renderQuizWorkspace(container, config);
+    });
+
+    document.getElementById("q-reset-btn").addEventListener("click", () => {
+      session.answers = {};
+      session.expandedExplain = {};
+      session.onlyWrong = false;
+      session.revealAll = false;
+      session.page = 1;
+      showToast("Đã đặt lại lượt làm bài này.");
+      renderQuizWorkspace(container, config);
+    });
+
+    container.querySelectorAll(".chip-filter[data-qfilter]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        session.filterLesson = chip.getAttribute("data-qfilter");
+        session.onlyWrong = false;
+        session.page = 1;
+        renderQuizWorkspace(container, config);
+      });
+    });
+
+    container.querySelectorAll(".chip-filter[data-qwrong]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        session.onlyWrong = chip.getAttribute("data-qwrong") === "1";
+        session.page = 1;
+        renderQuizWorkspace(container, config);
+      });
+    });
+
+    const qSearch = document.getElementById("q-search-input");
+    if (qSearch) {
+      qSearch.addEventListener("input", (e) => {
+        session.query = e.target.value;
+        session.page = 1;
+        const pos = qSearch.selectionStart;
+        renderQuizWorkspace(container, config);
+        const ref = document.getElementById("q-search-input");
+        if (ref) {
+          ref.focus();
+          ref.setSelectionRange(pos, pos);
+        }
+      });
+    }
+
+    const prevBtn = document.getElementById("q-prev-page");
+    const nextBtn = document.getElementById("q-next-page");
+    if (prevBtn) {
+      prevBtn.addEventListener("click", () => {
+        if (session.page > 1) {
+          session.page--;
+          renderQuizWorkspace(container, config);
+          container.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+    if (nextBtn) {
+      nextBtn.addEventListener("click", () => {
+        if (session.page < totalPages) {
+          session.page++;
+          renderQuizWorkspace(container, config);
+          container.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    }
+  }
+
+  function renderExplanationBox(item, pickedIdx, isWrong, isMasteredRetry) {
+    const letters = ["A", "B", "C", "D", "E"];
+    const correctLetter = letters[item.ans] || "";
+    const correctText = item.opts[item.ans] || "";
+    const pickedLetter = pickedIdx !== undefined ? letters[pickedIdx] : "";
+    const pickedText = pickedIdx !== undefined ? item.opts[pickedIdx] : "";
+
+    const boxCls = isWrong ? "is-wrong-alert" : isMasteredRetry ? "is-mastered-box" : "";
+    const titleHtml = isWrong
+      ? `❌ Chọn chưa đúng (${pickedLetter}) — Giải thích &amp; Trích dẫn sách`
+      : `💡 Giải thích &amp; Trích dẫn giáo trình`;
+
+    const wrongComparison = isWrong
+      ? `<p class="q-explain-text">Bạn đã chọn <strong>${pickedLetter}. ${escapeHtml(pickedText)}</strong>, nhưng đáp án đúng là <strong>${correctLetter}. ${escapeHtml(correctText)}</strong>. ${escapeHtml(item.exp)}</p>`
+      : `<p class="q-explain-text">${escapeHtml(item.exp)}</p>`;
+
+    return `
+      <div class="q-explain-box ${boxCls}">
+        <div class="q-explain-head">
+          <span class="q-explain-title">${titleHtml}</span>
+          ${isWrong ? `<span class="q-saved-note">📌 Đã lưu vào “Làm lại quiz sai”</span>` : ""}
+        </div>
+        ${wrongComparison}
+        <div class="q-book-quote">
+          <div class="q-book-ref">
+            <span>📚 Trích dẫn sách: ${escapeHtml(item.ref || "Giáo trình Module Hô hấp")}</span>
+            <a href="#lesson/${escapeHtml(item.refLid || item.lessonId)}/summary" class="q-open-book-link">📖 Xem bài giảng gốc →</a>
+          </div>
+          <blockquote>“${escapeHtml(item.quote || "Tham khảo nội dung chi tiết trong bài giảng tương ứng.")}”</blockquote>
+        </div>
+      </div>
+    `;
+  }
+
+  function shuffleInPlace(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Global Search Modal (Ctrl+K)
+  // --------------------------------------------------------------------------
+  const searchModal = document.getElementById("search-modal");
+  const searchInput = document.getElementById("global-search-input");
+  const searchResults = document.getElementById("global-search-results");
+
+  function openSearchModal() {
+    searchModal.classList.remove("hidden");
+    searchInput.value = "";
+    renderSearchResults("");
+    setTimeout(() => searchInput.focus(), 20);
+  }
+
+  function closeSearchModal() {
+    searchModal.classList.add("hidden");
+  }
+
+  function renderSearchResults(query) {
+    const q = query.trim().toLowerCase();
+    const matches = getSortedAllLessons().filter((lesson) => {
+      if (!q) return true;
+      const folder = getFolderById(lesson.folderId);
+      const fullText = [
+        lesson.code,
+        lesson.title,
+        lesson.fileName,
+        lesson.summary,
+        folder ? folder.name : "",
+        ...lesson.objectives,
+        ...lesson.sections.map((s) => s.heading + " " + s.html.replace(/<[^>]+>/g, " "))
+      ]
+        .join(" ")
+        .toLowerCase();
+      return fullText.includes(q);
+    });
+
+    if (!matches.length) {
+      searchResults.innerHTML = `<div class="search-empty">Không tìm thấy kết quả cho “${escapeHtml(query)}”.</div>`;
+      return;
+    }
+
+    searchResults.innerHTML = matches
+      .map((lesson) => {
+        const folder = getFolderById(lesson.folderId);
+        const qCount = (QUIZ[lesson.id] || []).length;
+        return `
+          <button type="button" class="search-item" data-lesson-id="${lesson.id}">
+            <div>
+              <div class="search-item-title">${lesson.code}: ${lesson.title}</div>
+              <div class="search-item-sub">📁 ${folder.name} • <code>${escapeHtml(lesson.fileName)}</code> • 📝 ${qCount} câu Quiz</div>
+            </div>
+            <span style="color: var(--brand-purple); font-weight: 800; font-size: 13px;">Mở →</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    searchResults.querySelectorAll(".search-item").forEach((item) => {
+      item.addEventListener("click", () => {
+        closeSearchModal();
+        state.readerMode = "summary";
+        navigate(`#lesson/${item.getAttribute("data-lesson-id")}`);
+      });
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Progress & Info Modals
+  // --------------------------------------------------------------------------
+  const progressModal = document.getElementById("progress-modal");
+  const progressBody = document.getElementById("progress-modal-body");
+  const infoModal = document.getElementById("info-modal");
+
+  function openProgressModal() {
+    const total = DATA.lessons.length;
+    const done = state.completed.size;
+    const pct = Math.round((done / total) * 100);
+    const totalWrong = getWrongCountAll();
+
+    const rows = DATA.folders
+      .map((f) => {
+        const lessons = getLessonsInFolder(f);
+        const fDone = lessons.filter((l) => state.completed.has(l.id)).length;
+        const fQuiz = getFolderQuiz(f).length;
+        const fWrong = getWrongQuestionsForFolder(f).length;
+        return `
+          <div class="progress-row">
+            <div>
+              <strong>${f.name}</strong>
+              <div style="font-size:12.5px; color:var(--text-muted);">${lessons.map((l) => l.code).join(", ")} • 📝 ${fQuiz} câu Quiz</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              ${
+                fWrong > 0
+                  ? `<a href="#folder/${f.id}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${fWrong} sai</a>`
+                  : ""
+              }
+              <span style="font-weight:800; color:${fDone === lessons.length ? "#16a34a" : "var(--brand-purple)"};">
+                ${fDone}/${lessons.length}
+              </span>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    progressBody.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+        <strong>Tổng tiến độ Module Hô Hấp</strong>
+        <span style="font-size:18px; font-weight:800; color:var(--brand-purple);">${done}/${total} bài (${pct}%)</span>
+      </div>
+      <div class="progress-bar-wrap">
+        <div class="progress-bar-inner" style="width:${pct}%"></div>
+      </div>
+      ${
+        totalWrong > 0
+          ? `<div style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; background:#fef2f2; border:1px solid #fecaca; padding:10px 14px; border-radius:12px;">
+               <span style="font-size:13.5px; font-weight:700; color:#991b1b;">🔁 Đang nhớ ${totalWrong} câu trắc nghiệm từng chọn sai</span>
+               <a href="#hohap/retry" class="action-btn" style="padding:5px 11px; font-size:12.5px; color:#dc2626;" data-close-prog="1">Làm lại ngay →</a>
+             </div>`
+          : ""
+      }
+      <div>${rows}</div>
+    `;
+
+    progressBody.querySelectorAll("[data-close-prog]").forEach((el) => {
+      el.addEventListener("click", () => progressModal.classList.add("hidden"));
+    });
+
+    progressModal.classList.remove("hidden");
+  }
+
+  // --------------------------------------------------------------------------
+  // Toast Utility
+  // --------------------------------------------------------------------------
+  let toastTimer = null;
+  function showToast(message, ctaLabel, ctaAction) {
+    const toast = document.getElementById("toast");
+    clearTimeout(toastTimer);
+    toast.innerHTML = `<span>${escapeHtml(message)}</span>${
+      ctaLabel ? `<button type="button" class="toast-cta">${escapeHtml(ctaLabel)}</button>` : ""
+    }`;
+    toast.classList.remove("hidden");
+
+    if (ctaLabel && ctaAction) {
+      toast.querySelector(".toast-cta").addEventListener("click", () => {
+        toast.classList.add("hidden");
+        ctaAction();
+      });
+    }
+
+    toastTimer = setTimeout(() => {
+      toast.classList.add("hidden");
+    }, 3600);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // --------------------------------------------------------------------------
+  // Event Listeners & Boot
+  // --------------------------------------------------------------------------
+  document.getElementById("open-search-btn").addEventListener("click", openSearchModal);
+  document.getElementById("close-search-btn").addEventListener("click", closeSearchModal);
+  searchInput.addEventListener("input", (e) => renderSearchResults(e.target.value));
+  searchModal.addEventListener("click", (e) => {
+    if (e.target === searchModal) closeSearchModal();
+  });
+
+  document.getElementById("open-progress-btn").addEventListener("click", openProgressModal);
+  document.getElementById("close-progress-btn").addEventListener("click", () => progressModal.classList.add("hidden"));
+  progressModal.addEventListener("click", (e) => {
+    if (e.target === progressModal) progressModal.classList.add("hidden");
+  });
+
+  document.getElementById("open-info-btn").addEventListener("click", () => infoModal.classList.remove("hidden"));
+  document.getElementById("close-info-btn").addEventListener("click", () => infoModal.classList.add("hidden"));
+  infoModal.addEventListener("click", (e) => {
+    if (e.target === infoModal) infoModal.classList.add("hidden");
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openSearchModal();
+    } else if (e.key === "Escape") {
+      closeSearchModal();
+      progressModal.classList.add("hidden");
+      infoModal.classList.add("hidden");
+    }
+  });
+
+  window.addEventListener("hashchange", render);
+
+  updateTopBadges();
+  render();
+})();

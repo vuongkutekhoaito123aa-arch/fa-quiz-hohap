@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FA Quiz — Module Hô Hấp</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Navigation Bar (FA Quiz Style) -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#home" class="brand" id="brand-home" aria-label="FA Quiz Trang chủ">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="faGrad" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#B1A5FF" />
+                <stop offset="55%" stop-color="#7B61FF" />
+                <stop offset="100%" stop-color="#5B3EE8" />
+              </linearGradient>
+            </defs>
+            <rect width="44" height="44" rx="11" fill="url(#faGrad)" />
+            <!-- Cute mascot silhouette inspired by FA Quiz -->
+            <path d="M9 21.5L22 10L35 21.5V34C35 35.6569 33.6569 37 32 37H12C10.3431 37 9 35.6569 9 34V21.5Z" fill="#E9E4FF" fill-opacity="0.92"/>
+            <path d="M11 20.5L22 10.8L33 20.5" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="17" cy="25.5" r="2.2" fill="#2E1A6B"/>
+            <circle cx="27" cy="25.5" r="2.2" fill="#2E1A6B"/>
+            <circle cx="17.7" cy="24.8" r="0.7" fill="#FFFFFF"/>
+            <circle cx="27.7" cy="24.8" r="0.7" fill="#FFFFFF"/>
+            <path d="M19.8 29.2C20.6 30.3 23.4 30.3 24.2 29.2" stroke="#4C33B3" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-fa">FA</span> <span class="brand-quiz">Quiz</span>
+        </span>
+      </a>
+
+      <nav class="topbar-nav" aria-label="Điều hướng chính">
+        <a href="#hohap" class="nav-link" id="nav-hohap">LÝ THUYẾT HÔ HẤP</a>
+        <a href="#hohap/retry" class="nav-pill-wrong" id="nav-wrong-pill" title="Làm lại các câu quiz đã chọn sai">
+          🔁 CÂU SAI <span id="nav-wrong-badge">0</span>
+        </a>
+        <button type="button" class="nav-link nav-btn" id="open-search-btn" title="Tìm kiếm nhanh (Ctrl+K)">
+          TÌM KIẾM
+        </button>
+        <button type="button" class="nav-pill-upgrade" id="open-progress-btn">
+          TIẾN ĐỘ <span id="nav-progress-badge">0/15</span>
+        </button>
+        <button type="button" class="avatar-btn" id="open-info-btn" title="Thông tin nguồn tài liệu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="8.5" r="4"/>
+            <path d="M5 19.5c1.5-3.2 4.2-4.5 7-4.5s5.5 1.3 7 4.5"/>
+          </svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Dynamic Application Container -->
+  <main id="app-root" class="app-root" aria-live="polite"></main>
+
+  <!-- Quick Search Modal (Ctrl+K) -->
+  <div class="modal-backdrop hidden" id="search-modal" role="dialog" aria-modal="true" aria-labelledby="search-modal-title">
+    <div class="modal-card search-modal-card">
+      <div class="search-modal-header">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7.5"/>
+          <path d="M20 20L16.5 16.5"/>
+        </svg>
+        <input
+          type="text"
+          id="global-search-input"
+          placeholder="Tìm bài học, tên file (bai1.pdf...), thuật ngữ y khoa (COPD, surfactant, Kerley...)"
+          autocomplete="off"
+        />
+        <button type="button" class="modal-close-btn" id="close-search-btn" aria-label="Đóng tìm kiếm">ESC</button>
+      </div>
+      <div class="search-results" id="global-search-results"></div>
+    </div>
+  </div>
+
+  <!-- Progress Modal -->
+  <div class="modal-backdrop hidden" id="progress-modal" role="dialog" aria-modal="true" aria-labelledby="progress-modal-title">
+    <div class="modal-card info-modal-card">
+      <div class="info-modal-head">
+        <div>
+          <span class="modal-eyebrow">MODULE HÔ HẤP • TBUMP</span>
+          <h2 id="progress-modal-title">Tiến độ ôn tập Lý thuyết</h2>
+        </div>
+        <button type="button" class="icon-close-btn" id="close-progress-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div id="progress-modal-body" class="progress-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Info Modal -->
+  <div class="modal-backdrop hidden" id="info-modal" role="dialog" aria-modal="true" aria-labelledby="info-modal-title">
+    <div class="modal-card info-modal-card">
+      <div class="info-modal-head">
+        <div>
+          <span class="modal-eyebrow">NGUỒN DỮ LIỆU</span>
+          <h2 id="info-modal-title">Thư viện Lý thuyết Hô Hấp</h2>
+        </div>
+        <button type="button" class="icon-close-btn" id="close-info-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div class="info-modal-body">
+        <p>Trang web tổng hợp đầy đủ <strong>15 tài liệu gốc</strong> từ <code>E:\Hohap\Lý thuyết</code> và <strong>1.322 câu hỏi trắc nghiệm đã lọc</strong> từ toàn bộ 9 file trong <code>E:\Hohap\Quiz</code> (Module Hô hấp — Đại học Y Dược Thái Bình).</p>
+        <ul class="info-list">
+          <li><strong>13 file PDF gốc</strong> (<code>bai1.pdf</code> → <code>bai13.pdf</code>), <strong>1 file Word</strong> (<code>bai14.doc</code>) và <strong>1 bài giảng PowerPoint</strong> (56 slide kèm 11 Case lâm sàng).</li>
+          <li><strong>Mục Trắc nghiệm tích hợp sẵn</strong> trong cả <strong>7 thư mục phân môn</strong> lẫn <strong>từng bài học con</strong>: hỗ trợ chấm điểm tức thì, trộn đề, thi thử nhanh 20 câu, lọc câu sai và bật/tắt đáp án ôn nhanh.</li>
+        </ul>
+        <p class="info-tip">💡 Mẹo: Nhấn <kbd>Ctrl</kbd> + <kbd>K</kbd> bất cứ lúc nào để tìm nhanh từ khóa trong tất cả 15 bài học.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="data/hohap-data.js"></script>
+  <script src="data/quiz-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
