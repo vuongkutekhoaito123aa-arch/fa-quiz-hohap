@@ -14,6 +14,7 @@
   const QUIZ = window.HOHAP_QUIZ || {};
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
+  const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
   const GP_AUDIT_MIGRATION_KEY = "faquiz_gp_audit_20261223d_done";
 
   function loadAndMigrateWrongBank() {
@@ -45,6 +46,7 @@
     readerMode: "summary", // "summary" | "pdf" | "split" | "quiz" | "retry"
     darkReader: false,
     fontSize: 15,
+    autoScroll: loadJson(STORAGE_AUTOSCROLL_KEY, true),
     completed: new Set(loadJson(STORAGE_DONE_KEY, [])),
     // Map uid -> { count: number, lastPicked: number, updatedAt: number }
     wrongBank: loadAndMigrateWrongBank(),
@@ -1467,6 +1469,9 @@
             <button type="button" class="action-btn ${session.revealAll ? "is-primary" : ""}" id="q-reveal-btn">
               ${session.revealAll ? "🙈 Ẩn đáp án" : "👁️ Hiện đáp án"}
             </button>
+            <button type="button" class="action-btn ${state.autoScroll ? "is-primary" : ""}" id="q-autoscroll-btn" title="Tự động cuộn xuống câu tiếp theo sau khi chọn đáp án">
+              ${state.autoScroll ? "⬇ Tự cuộn: Bật" : "⬇ Tự cuộn: Tắt"}
+            </button>
             <button type="button" class="action-btn" id="q-reset-btn">↺ Làm lại lượt này</button>
           </div>
         </div>
@@ -1635,6 +1640,41 @@
 
         updateStatsInPlace();
         if (onWrongBankChange) onWrongBankChange();
+
+        // Smooth auto-scroll down to the next question (keeping wrong explanation visible)
+        if (state.autoScroll && card) {
+          if (window.__faQuizAutoScrollTimer) {
+            clearTimeout(window.__faQuizAutoScrollTimer);
+          }
+          const nextCard =
+            card.nextElementSibling && card.nextElementSibling.classList.contains("q-card")
+              ? card.nextElementSibling
+              : null;
+          const paginationEl = container.querySelector(".quiz-pagination");
+          const explainEl = isWrong ? card.querySelector(`[data-explain-slot="${uid}"]`) : null;
+
+          window.__faQuizAutoScrollTimer = setTimeout(() => {
+            const topbar = document.querySelector(".topbar");
+            const offset = (topbar ? topbar.offsetHeight : 70) + 16;
+            let scrollTarget = null;
+            if (isWrong && explainEl) {
+              scrollTarget = explainEl;
+            } else if (nextCard) {
+              scrollTarget = nextCard;
+            } else if (paginationEl) {
+              scrollTarget = paginationEl;
+            }
+            if (scrollTarget) {
+              const targetY = Math.max(0, scrollTarget.getBoundingClientRect().top + window.scrollY - offset);
+              window.scrollTo({ top: targetY, behavior: "smooth" });
+            }
+            if (nextCard) {
+              container.querySelectorAll(".q-card.is-next-focus").forEach((el) => el.classList.remove("is-next-focus"));
+              nextCard.classList.add("is-next-focus");
+              setTimeout(() => nextCard.classList.remove("is-next-focus"), 1000);
+            }
+          }, 300);
+        }
       });
     });
 
@@ -1673,6 +1713,21 @@
       session.revealAll = !session.revealAll;
       renderQuizWorkspace(container, config);
     });
+
+    const autoScrollBtn = document.getElementById("q-autoscroll-btn");
+    if (autoScrollBtn) {
+      autoScrollBtn.addEventListener("click", () => {
+        state.autoScroll = !state.autoScroll;
+        try {
+          localStorage.setItem(STORAGE_AUTOSCROLL_KEY, JSON.stringify(state.autoScroll));
+        } catch {
+          // Ignore storage issues
+        }
+        autoScrollBtn.classList.toggle("is-primary", state.autoScroll);
+        autoScrollBtn.textContent = state.autoScroll ? "⬇ Tự cuộn: Bật" : "⬇ Tự cuộn: Tắt";
+        showToast(state.autoScroll ? "Đã bật tự động cuộn xuống câu tiếp theo." : "Đã tắt tự động cuộn.");
+      });
+    }
 
     document.getElementById("q-reset-btn").addEventListener("click", () => {
       session.answers = {};

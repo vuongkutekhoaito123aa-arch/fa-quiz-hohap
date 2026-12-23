@@ -1615,7 +1615,13 @@ kbd {
   border-radius: 18px;
   padding: 20px 22px;
   box-shadow: var(--shadow-sm);
-  transition: border-color 0.16s ease;
+  scroll-margin-top: 86px;
+  transition: border-color 0.16s ease, box-shadow 0.24s ease;
+}
+
+.q-card.is-next-focus {
+  border-color: rgba(91, 66, 243, 0.55);
+  box-shadow: 0 0 0 3px rgba(91, 66, 243, 0.12), var(--shadow-sm);
 }
 
 .q-card.is-correct {
