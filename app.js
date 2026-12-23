@@ -2,7 +2,7 @@
 // FA Quiz — Module Hô Hấp Application Logic
 // Features:
 //  - 7 Subfolders & 15 Lessons from E:\Hohap\Lý thuyết (Summary + PDF + Split)
-//  - 3,247 Filtered MCQs (2,606 lesson + 641 review/exam) with Explanations & Textbook Citations
+//  - 2,192 Filtered TBUMP MCQs (1,551 lesson + 641 review/exam) with Explanations & Textbook Citations
 //  - Persistent Wrong-Answer Bank (localStorage) + Dedicated "Làm lại quiz sai"
 //    inside EVERY section (Hô Hấp, every Subfolder, and every Lesson)
 // ============================================================================
@@ -16,7 +16,7 @@
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
-  const GP_AUDIT_MIGRATION_KEY = "faquiz_gp_audit_20261223d_done";
+  const GP_AUDIT_MIGRATION_KEY = "faquiz_rm_old6docx_20261223h_done";
 
   function loadAndMigrateWrongBank() {
     const bank = loadJson(STORAGE_WRONG_KEY, {});
@@ -24,7 +24,7 @@
       if (!localStorage.getItem(GP_AUDIT_MIGRATION_KEY)) {
         let changed = false;
         Object.keys(bank).forEach((uid) => {
-          if (/^(bai1|bai2|bai9)_/.test(uid)) {
+          if (/^bai\d+_/.test(uid)) {
             delete bank[uid];
             changed = true;
           }
@@ -493,7 +493,7 @@
           navigate("#hohap");
         } else {
           showToast(
-            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 3.247 câu Trắc nghiệm!",
+            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 2.192 câu Trắc nghiệm!",
             "Mở Hô Hấp",
             () => navigate("#hohap")
           );
