@@ -2,7 +2,7 @@
 // FA Quiz — Module Hô Hấp Application Logic
 // Features:
 //  - 7 Subfolders & 15 Lessons from E:\Hohap\Lý thuyết (Summary + PDF + Split)
-//  - 1,322 Filtered MCQs from E:\Hohap\Quiz with Explanations & Textbook Citations
+//  - 1,140 Filtered MCQs from E:\Hohap\Quiz with Explanations & Textbook Citations
 //  - Persistent Wrong-Answer Bank (localStorage) + Dedicated "Làm lại quiz sai"
 //    inside EVERY section (Hô Hấp, every Subfolder, and every Lesson)
 // ============================================================================
@@ -14,6 +14,29 @@
   const QUIZ = window.HOHAP_QUIZ || {};
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
+  const GP_AUDIT_MIGRATION_KEY = "faquiz_gp_audit_20261223d_done";
+
+  function loadAndMigrateWrongBank() {
+    const bank = loadJson(STORAGE_WRONG_KEY, {});
+    try {
+      if (!localStorage.getItem(GP_AUDIT_MIGRATION_KEY)) {
+        let changed = false;
+        Object.keys(bank).forEach((uid) => {
+          if (/^(bai1|bai2|bai9)_/.test(uid)) {
+            delete bank[uid];
+            changed = true;
+          }
+        });
+        if (changed) {
+          localStorage.setItem(STORAGE_WRONG_KEY, JSON.stringify(bank));
+        }
+        localStorage.setItem(GP_AUDIT_MIGRATION_KEY, "1");
+      }
+    } catch {
+      // Ignore storage issues
+    }
+    return bank;
+  }
 
   const state = {
     hohapTab: "folders", // "folders" | "all" | "retry"
@@ -24,7 +47,7 @@
     fontSize: 15,
     completed: new Set(loadJson(STORAGE_DONE_KEY, [])),
     // Map uid -> { count: number, lastPicked: number, updatedAt: number }
-    wrongBank: loadJson(STORAGE_WRONG_KEY, {}),
+    wrongBank: loadAndMigrateWrongBank(),
     quizSessions: {}
   };
 
@@ -430,7 +453,7 @@
           navigate("#hohap");
         } else {
           showToast(
-            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 1.322 câu Trắc nghiệm!",
+            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 1.140 câu Trắc nghiệm!",
             "Mở Hô Hấp",
             () => navigate("#hohap")
           );
