@@ -13,9 +13,11 @@
   const DATA = window.HOHAP_DATA;
   const QUIZ = window.HOHAP_QUIZ || {};
   const REVIEW_SETS = window.HOHAP_REVIEW_SETS || [];
+  const LEAK_QUIZ = window.HOHAP_LEAK_QUIZ || [];
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
+  const STORAGE_MIX_HISTORY_KEY = "faquiz_mix_history_v1";
   const GP_AUDIT_MIGRATION_KEY = "faquiz_rm_old6docx_20261223h_done";
 
   function loadAndMigrateWrongBank() {
@@ -51,9 +53,13 @@
     completed: new Set(loadJson(STORAGE_DONE_KEY, [])),
     // Map uid -> { count: number, lastPicked: number, updatedAt: number }
     wrongBank: loadAndMigrateWrongBank(),
+    mixHistory: loadJson(STORAGE_MIX_HISTORY_KEY, []),
     quizSessions: {},
     mixExam: {
-      phase: "setup", // "setup" | "taking" | "submitted"
+      subTab: "mix", // "mix" | "leak" | "history"
+      phase: "setup", // "setup" | "taking" | "submitted" | "leak-practice"
+      examKind: "mix", // "mix" | "leak" | "retry_weak"
+      examTitle: "",
       mode: "midterm", // "midterm" (30 câu - độ khó trung bình) | "final" (60 câu - độ khó cao)
       selectedLessonIds: new Set(),
       items: [],
@@ -62,7 +68,15 @@
       reviewFilter: "all", // "all" | "wrong" | "correct"
       startedAt: 0,
       elapsedSec: 0,
-      recentUids: new Set()
+      recentUids: new Set(),
+      // Leak Exam sub-state
+      leakPracticeMode: "exam", // "exam" (ẩn đáp án tới khi nộp) | "practice" (giải thích ngay)
+      leakCount: 30, // 30 | 60 | 0 (toàn bộ)
+      leakSelectedTopics: new Set(),
+      leakTopicsInitialized: false,
+      recentLeakUids: new Set(),
+      // History UI state
+      expandedHistoryIds: {}
     }
   };
   let mixTimerInterval = null;
@@ -152,6 +166,7 @@
     REVIEW_SETS.forEach((st) => {
       all.push(...getWrongQuestionsForReviewSet(st.id));
     });
+    all.push(...getWrongQuestionsForLeak());
     // Sort most-missed / most-recent first
     all.sort((a, b) => {
       const wa = state.wrongBank[a.uid] || { count: 0, updatedAt: 0 };
@@ -264,6 +279,212 @@
   }
 
   // --------------------------------------------------------------------------
+  // Leak Exam Bank & Mix Exam History Helpers
+  // --------------------------------------------------------------------------
+  function getLeakQuiz() {
+    return LEAK_QUIZ.map((item, idx) => {
+      const lesson = getLessonById(item.lessonId);
+      return {
+        uid: item.uid || `leak_${idx + 1}`,
+        lessonId: item.lessonId || "bai1",
+        lessonCode: lesson ? lesson.code : item.topic || "Đề Leak",
+        topic: item.topic || (lesson ? lesson.code : "Đề Leak"),
+        q: item.q,
+        opts: item.opts,
+        ans: item.ans,
+        source: item.source || "E:\\Hohap\\đề leak",
+        exp: item.exp || "",
+        quote: item.quote || "",
+        ref: item.ref || "",
+        refLid: item.lessonId || "bai1",
+        cs: item.tag === "case" ? 85 : item.tag === "clinical" ? 65 : 40,
+        tag: item.tag || "core",
+        ds: typeof item.ds === "number" ? item.ds : 52,
+        diff: item.diff || "medium",
+        isLeak: true
+      };
+    });
+  }
+
+  function getWrongQuestionsForLeak() {
+    return getLeakQuiz().filter((q) => Boolean(state.wrongBank[q.uid]));
+  }
+
+  function getLeakTopicsSummary() {
+    const order = [
+      "Phôi thai & Mô học",
+      "Giải phẫu",
+      "Sinh lý",
+      "Sinh lý bệnh",
+      "Hóa sinh",
+      "Giải phẫu bệnh",
+      "Dược lý",
+      "Chẩn đoán hình ảnh"
+    ];
+    const map = new Map();
+    order.forEach((t) => map.set(t, 0));
+    getLeakQuiz().forEach((it) => {
+      map.set(it.topic, (map.get(it.topic) || 0) + 1);
+    });
+    return [...map.entries()]
+      .filter(([, cnt]) => cnt > 0)
+      .map(([name, count]) => ({ name, count }));
+  }
+
+  function ensureLeakTopicsInitialized() {
+    const mx = state.mixExam;
+    if (!mx.leakTopicsInitialized) {
+      getLeakTopicsSummary().forEach((t) => mx.leakSelectedTopics.add(t.name));
+      mx.leakTopicsInitialized = true;
+    }
+  }
+
+  function buildLeakExamQuestions(selectedTopics, targetCount, recentSet) {
+    const all = getLeakQuiz().filter((it) => selectedTopics.has(it.topic));
+    if (!all.length) return [];
+    const count = targetCount && targetCount > 0 ? Math.min(targetCount, all.length) : all.length;
+    const recent = recentSet instanceof Set ? recentSet : new Set();
+
+    // Stratify evenly across selected topics, prioritizing unseen & previously missed questions
+    const byTopic = new Map();
+    all.forEach((it) => {
+      if (!byTopic.has(it.topic)) byTopic.set(it.topic, []);
+      byTopic.get(it.topic).push(it);
+    });
+
+    const buckets = [];
+    byTopic.forEach((arr) => {
+      const ranked = arr
+        .map((it) => {
+          let score = (it.ds || 50) * 0.4 + Math.random() * 26;
+          if (state.wrongBank[it.uid]) score += 16;
+          if (recent.has(it.uid)) score -= 35;
+          return { it, score };
+        })
+        .sort((a, b) => b.score - a.score)
+        .map((x) => x.it);
+      buckets.push({ list: ranked, cursor: 0 });
+    });
+
+    shuffleInPlace(buckets);
+    const picked = [];
+    const pickedUids = new Set();
+    let safety = 0;
+    while (picked.length < count && safety < count * 6) {
+      let progressed = false;
+      for (let i = 0; i < buckets.length && picked.length < count; i++) {
+        const bk = buckets[i];
+        if (bk.cursor < bk.list.length) {
+          const cand = bk.list[bk.cursor++];
+          if (!pickedUids.has(cand.uid)) {
+            picked.push(cand);
+            pickedUids.add(cand.uid);
+            progressed = true;
+          }
+        }
+      }
+      if (!progressed) break;
+      safety++;
+    }
+
+    picked.forEach((it) => recent.add(it.uid));
+    if (recent.size >= Math.max(count * 2, Math.floor(all.length * 0.7))) {
+      recent.clear();
+      picked.forEach((it) => recent.add(it.uid));
+    }
+
+    shuffleInPlace(picked);
+    return picked;
+  }
+
+  function saveMixHistory() {
+    try {
+      localStorage.setItem(STORAGE_MIX_HISTORY_KEY, JSON.stringify(state.mixHistory.slice(0, 50)));
+    } catch {
+      // Ignore storage issues
+    }
+  }
+
+  function addMixHistoryRecord(record) {
+    state.mixHistory.unshift(record);
+    if (state.mixHistory.length > 50) {
+      state.mixHistory = state.mixHistory.slice(0, 50);
+    }
+    saveMixHistory();
+  }
+
+  function deleteMixHistoryRecord(id) {
+    state.mixHistory = state.mixHistory.filter((r) => r.id !== id);
+    saveMixHistory();
+  }
+
+  function clearAllMixHistory() {
+    state.mixHistory = [];
+    saveMixHistory();
+  }
+
+  function formatDateTime(ts) {
+    try {
+      const d = new Date(ts);
+      const dd = String(d.getDate()).padStart(2, "0");
+      const mm = String(d.getMonth() + 1).padStart(2, "0");
+      const yyyy = d.getFullYear();
+      const hh = String(d.getHours()).padStart(2, "0");
+      const min = String(d.getMinutes()).padStart(2, "0");
+      return `${dd}/${mm}/${yyyy} • ${hh}:${min}`;
+    } catch {
+      return "";
+    }
+  }
+
+  function computeWeakLessonHistoryStats() {
+    const map = new Map();
+    const missedByUid = new Map();
+
+    state.mixHistory.forEach((rec) => {
+      (rec.lessonStats || []).forEach((ls) => {
+        const lid = ls.lessonId || "other";
+        const lObj = getLessonById(lid);
+        const label = lObj ? `${lObj.code}: ${lObj.title}` : ls.label || lid;
+        if (!map.has(lid)) {
+          map.set(lid, { lessonId: lid, label, total: 0, correct: 0, wrong: 0, blank: 0 });
+        }
+        const agg = map.get(lid);
+        agg.total += ls.total || 0;
+        agg.correct += ls.correct || 0;
+        agg.wrong += ls.wrong || 0;
+        agg.blank += ls.blank || 0;
+      });
+
+      (rec.missedItems || []).forEach((mi) => {
+        if (!mi || !mi.uid) return;
+        const prev = missedByUid.get(mi.uid);
+        if (!prev) {
+          missedByUid.set(mi.uid, { ...mi, missCount: 1, blankCount: mi.isBlank ? 1 : 0 });
+        } else {
+          prev.missCount++;
+          if (mi.isBlank) prev.blankCount++;
+        }
+      });
+    });
+
+    const lessons = [...map.values()]
+      .map((x) => {
+        const errors = x.wrong + x.blank;
+        const errRate = x.total > 0 ? Math.round((errors / x.total) * 100) : 0;
+        return { ...x, errors, errRate };
+      })
+      .filter((x) => x.errors > 0)
+      .sort((a, b) => {
+        if (b.errors !== a.errors) return b.errors - a.errors;
+        return b.errRate - a.errRate;
+      });
+
+    const uniqueMissed = [...missedByUid.values()].sort((a, b) => b.missCount - a.missCount);
+    return { lessons, uniqueMissed };
+  }
+
+  // --------------------------------------------------------------------------
   // Clinical & High-Yield Curated Random Exam Picker + 10-Point Grading Engine
   // --------------------------------------------------------------------------
   function buildCuratedClinicalExam(baseItems, targetCount, recentSet) {
@@ -370,9 +591,40 @@
     return picked;
   }
 
-  // Difficulty-aware clinical exam builder for "Trộn đề thi thử":
-  // - mode === "midterm": 30 câu, ưu tiên câu hay & lâm sàng ở độ khó Trung bình – Khá
-  // - mode === "final"  : 60 câu, ưu tiên câu hay & lâm sàng ở độ khó Khó & Chuyên sâu
+  // Difficulty-aware balanced Theory + Clinical exam builder for "Trộn đề thi thử":
+  // - Chọn lọc CẢ câu lý thuyết trọng tâm HAY NHẤT (cơ chế, phân biệt, bẫy thi, thông số)
+  //   VÀ câu lâm sàng giá trị — không bó buộc chỉ lấy lâm sàng!
+  // - mode === "midterm": 30 câu, độ khó Trung bình – Khá
+  // - mode === "final"  : 60 câu, độ khó Khó & Chuyên sâu hơn rõ rệt
+  const HIGH_YIELD_THEORY_RE =
+    /(cơ chế|phân biệt|đặc điểm|tương quan|vai trò|chức năng|nguyên nhân|giai đoạn|cấu trúc|biểu mô|đối chiếu|giới hạn|tỷ số|công thức|thông số|biến chứng|tổn thương|ngoại trừ|không đúng|bù trừ|thận|phổi|màng|sụn|thần kinh|động mạch|tĩnh mạch|enzym|thụ thể|receptor|chỉ định|tác dụng không mong muốn|adr|tương tác)/i;
+
+  function computeQuestionQuality(it) {
+    const qText = (it.q || "").trim();
+    const expLen = (it.exp || "").trim().length;
+    const avgOptLen =
+      Array.isArray(it.opts) && it.opts.length
+        ? it.opts.reduce((s, o) => s + String(o || "").length, 0) / it.opts.length
+        : 0;
+
+    let qScore = 0;
+    if (it.tag === "mechanism") qScore += 18;
+    else if (it.tag === "case") qScore += 20;
+    else if (it.tag === "clinical") qScore += 16;
+    else qScore += 10; // core theory
+
+    // Reward substantive, well-formed questions (not ultra-short trivial recall)
+    if (qText.length >= 45 && qText.length <= 240) qScore += 12;
+    else if (qText.length >= 30) qScore += 6;
+    if (avgOptLen >= 16) qScore += 7;
+    if (expLen >= 40) qScore += 6;
+    if (HIGH_YIELD_THEORY_RE.test(qText)) qScore += 11;
+    if (/\d/.test(qText)) qScore += 5; // quantitative / formula / clinical values
+    if (/ngoại trừ|không đúng|sai\b|khác nhau|phân biệt/i.test(qText)) qScore += 8;
+
+    return qScore;
+  }
+
   function buildMixExamQuestions(selectedLessonIds, mode, recentSet) {
     const targetCount = mode === "final" ? 60 : 30;
     const ids = [...selectedLessonIds];
@@ -381,35 +633,29 @@
     const recent = recentSet instanceof Set ? recentSet : new Set();
 
     const scoreForMode = (it) => {
-      const cs = typeof it.cs === "number" ? it.cs : 0;
-      const ds = typeof it.ds === "number" ? it.ds : 25;
-      let s = 0;
+      const ds = typeof it.ds === "number" ? it.ds : 30;
+      const qual = computeQuestionQuality(it);
+      let s = qual;
 
       if (mode === "final") {
-        // 60 câu Kết thúc học phần: ưu tiên câu khó nhất + giàu ý nghĩa lâm sàng nhất
-        s = ds * 1.25 + cs * 0.95;
-        if (it.diff === "hard") s += 28;
-        else if (it.diff === "medium") s += 8;
-        else s -= 20;
-        if (it.tag === "case") s += 20;
-        else if (it.tag === "clinical") s += 12;
-        else if (it.tag === "mechanism") s += 5;
+        // 60 câu Kết thúc học phần: ưu tiên độ khó cao & câu lý thuyết/lâm sàng chuyên sâu
+        s += ds * 1.15;
+        if (it.diff === "hard") s += 30;
+        else if (it.diff === "medium") s += 10;
+        else s -= 22;
       } else {
-        // 30 câu Giữa học phần: ưu tiên câu hay & lâm sàng mức độ Trung bình – Khá
+        // 30 câu Giữa học phần: câu lý thuyết + lâm sàng HAY ở mức độ Trung bình – Khá
         const distFromMid = Math.abs(ds - 46);
         const diffFit = Math.max(-18, 28 - distFromMid * 0.72);
-        s = cs * 0.95 + diffFit;
-        if (it.diff === "medium") s += 16;
+        s += diffFit;
+        if (it.diff === "medium") s += 18;
         else if (it.diff === "hard" && ds <= 74) s += 6;
         else if (it.diff === "hard") s -= 8;
-        else s -= 10;
-        if (it.tag === "clinical") s += 14;
-        else if (it.tag === "case") s += 12;
-        else if (it.tag === "mechanism") s += 8;
+        else s -= 12;
       }
 
-      if (state.wrongBank[it.uid]) s += 5;
-      if (recent.has(it.uid)) s -= 34;
+      if (state.wrongBank[it.uid]) s += 7;
+      if (recent.has(it.uid)) s -= 36;
       return s;
     };
 
@@ -419,11 +665,41 @@
       const arr = getLessonQuiz(lid);
       if (!arr.length) return;
       totalAvail += arr.length;
-      const ranked = arr
-        .map((it) => ({ it, eff: scoreForMode(it) + Math.random() * 8 }))
+
+      // Split into Great Theory (core + mechanism) & Great Clinical (case + clinical)
+      // then interleave ~55% theory / ~45% clinical so both shine naturally!
+      const theoryPool = arr
+        .filter((it) => it.tag !== "case" && it.tag !== "clinical")
+        .map((it) => ({ it, eff: scoreForMode(it) + Math.random() * 9 }))
         .sort((a, b) => b.eff - a.eff)
         .map((x) => x.it);
-      buckets.push({ list: ranked, cursor: 0 });
+
+      const clinPool = arr
+        .filter((it) => it.tag === "case" || it.tag === "clinical")
+        .map((it) => ({ it, eff: scoreForMode(it) + Math.random() * 9 }))
+        .sort((a, b) => b.eff - a.eff)
+        .map((x) => x.it);
+
+      const interleaved = [];
+      let ti = 0;
+      let ci = 0;
+      let turn = Math.random() < 0.55 ? 0 : 1; // gentle randomized start
+      while (ti < theoryPool.length || ci < clinPool.length) {
+        // Pattern: 3 theory : 2 clinical (~55/45 balance, gracefully falling back if one pool exhausts)
+        const preferTheory = turn % 5 !== 1 && turn % 5 !== 3;
+        if (preferTheory && ti < theoryPool.length) {
+          interleaved.push(theoryPool[ti++]);
+        } else if (!preferTheory && ci < clinPool.length) {
+          interleaved.push(clinPool[ci++]);
+        } else if (ti < theoryPool.length) {
+          interleaved.push(theoryPool[ti++]);
+        } else if (ci < clinPool.length) {
+          interleaved.push(clinPool[ci++]);
+        }
+        turn++;
+      }
+
+      buckets.push({ list: interleaved, cursor: 0 });
     });
 
     const count = Math.min(targetCount, totalAvail);
@@ -769,7 +1045,7 @@
       return { view: "hohap", sub: parts[1] || null };
     }
     if (parts[0] === "mix-exam") {
-      return { view: "mix-exam" };
+      return { view: "mix-exam", sub: parts[1] || null };
     }
     if (parts[0] === "exam" && parts[1]) {
       return { view: "exam", id: parts[1], sub: parts[2] || "quiz" };
@@ -816,6 +1092,25 @@
       else if ((state.hohapTab === "retry" || state.hohapTab === "exams") && !route.sub) state.hohapTab = "folders";
       renderHohap(root);
     } else if (route.view === "mix-exam") {
+      if (route.sub === "leak") {
+        state.mixExam.subTab = "leak";
+        if (state.mixExam.phase === "taking" || state.mixExam.phase === "submitted") {
+          stopMixTimer();
+          state.mixExam.phase = "setup";
+        }
+      } else if (route.sub === "history") {
+        state.mixExam.subTab = "history";
+        if (state.mixExam.phase !== "setup") {
+          stopMixTimer();
+          state.mixExam.phase = "setup";
+        }
+      } else if (route.sub === "mix") {
+        state.mixExam.subTab = "mix";
+        if (state.mixExam.phase !== "setup") {
+          stopMixTimer();
+          state.mixExam.phase = "setup";
+        }
+      }
       renderMixExamView(root);
     } else if (route.view === "exam") {
       renderExamSet(root, route.id, route.sub);
@@ -1109,7 +1404,7 @@
     if (state.hohapTab === "folders") {
       const showMixFolder =
         !q ||
-        "trộn đề thi thử giữa học phần kết thúc học phần 30 câu 60 câu lâm sàng ẩn đáp án".includes(q);
+        "trộn đề thi thử giữa học phần kết thúc học phần 30 câu 60 câu lý thuyết lâm sàng ẩn đáp án đề leak lịch sử".includes(q);
       const matchedFolders = DATA.folders.filter((folder) => {
         if (!q) return true;
         const lessons = getLessonsInFolder(folder);
@@ -1132,21 +1427,21 @@
             data-mix-folder="1"
             tabindex="0"
             role="button"
-            aria-label="Thư mục Trộn đề thi thử — chọn bài học và thi thử 30 câu hoặc 60 câu ẩn đáp án tới khi nộp bài"
+            aria-label="Thư mục Trộn đề thi thử — trộn đề 30 hoặc 60 câu, Làm đề leak và Lịch sử làm bài"
           >
             <div class="folder-top-row">
               <div class="folder-icon-wrap" aria-hidden="true">${ICONS.mix}</div>
-              <span class="folder-count-badge">🎯 30 câu / 60 câu • 🔒 Ẩn đáp án</span>
+              <span class="folder-count-badge">🎯 30/60 câu • 🔥 ${LEAK_QUIZ.length} câu Leak</span>
             </div>
-            <div class="folder-eyebrow">THI THỬ CHỌN BÀI • LỌC CÂU HAY &amp; LÂM SÀNG</div>
+            <div class="folder-eyebrow">THI THỬ CHỌN BÀI • LÝ THUYẾT HAY + LÂM SÀNG • ĐỀ LEAK</div>
             <h2 class="folder-title">Trộn đề thi thử</h2>
-            <p class="folder-desc">Tick chọn các bài muốn thi, tự động lọc câu hay &amp; có ý nghĩa lâm sàng nhất. Hỗ trợ 30 câu (Giữa học phần — mức trung bình) và 60 câu (Kết thúc học phần — mức khó), chỉ hiện đáp án sau khi xác nhận nộp bài.</p>
+            <p class="folder-desc">Tick chọn các bài muốn kiểm tra để trộn đề 30 câu (Giữa HP) / 60 câu (Cuối HP) gồm cả lý thuyết trọng tâm HAY NHẤT và câu lâm sàng, tích hợp chế độ <strong>Làm đề leak (${LEAK_QUIZ.length} câu)</strong> và <strong>Lịch sử làm bài</strong> thống kê bài hay quên, hay sai.</p>
             <div class="folder-files-preview">
-              <span class="file-chip" style="background: rgba(255, 255, 255, 0.22); color: #ffffff;">📘 30 câu (Giữa HP)</span>
-              <span class="file-chip" style="background: rgba(255, 255, 255, 0.22); color: #ffffff;">🏆 60 câu (Cuối HP)</span>
-              <span class="file-chip" style="background: rgba(253, 224, 71, 0.28); color: #fef08a;">📊 Chấm thang 10</span>
+              <span class="file-chip" style="background: rgba(255, 255, 255, 0.22); color: #ffffff;">📘 30 câu / 🏆 60 câu</span>
+              <span class="file-chip" style="background: rgba(251, 146, 60, 0.42); color: #fff7ed;">🔥 Làm đề leak (${LEAK_QUIZ.length})</span>
+              <span class="file-chip" style="background: rgba(253, 224, 71, 0.28); color: #fef08a;">📊 Lịch sử (${state.mixHistory.length})</span>
             </div>
-            <div class="folder-progress-bar" title="Chọn bài bất kỳ trong 15 bài học">
+            <div class="folder-progress-bar" title="Chọn bài bất kỳ, làm đề leak hoặc xem lịch sử ôn tập">
               <div class="folder-progress-fill" style="width: 100%; background: rgba(253, 224, 71, 0.85);"></div>
             </div>
           </article>
@@ -1237,27 +1532,664 @@
   }
 
   // --------------------------------------------------------------------------
-  // Subfolder "Trộn đề thi thử" — Custom Lesson Selection & Hidden-Answer Exam
   // --------------------------------------------------------------------------
+  // Subfolder "Trộn đề thi thử" — Custom Mix Exam, Làm Đề Leak & Lịch Sử Làm Bài
+  // --------------------------------------------------------------------------
+  function renderMixTopShell(activeSubTab, heroStatsHtml, subtitleHtml) {
+    const histCount = state.mixHistory.length;
+    const leakCount = LEAK_QUIZ.length;
+    return `
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="#home">Trang chủ</a>
+        <span class="breadcrumb-sep">/</span>
+        <a href="#hohap">Hô Hấp</a>
+        <span class="breadcrumb-sep">/</span>
+        <span class="breadcrumb-current">Trộn đề thi thử</span>
+      </nav>
+
+      <section class="module-hero" style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 48%, #0f766e 100%);">
+        <div class="module-hero-left">
+          <div class="module-hero-icon" aria-hidden="true">${ICONS.mix}</div>
+          <div>
+            <span class="module-eyebrow">THƯ MỤC CON • TRỘN ĐỀ THI THỬ • ĐỀ LEAK • LỊCH SỬ</span>
+            <h1>Trộn đề thi thử</h1>
+            <p>${subtitleHtml}</p>
+          </div>
+        </div>
+        <div class="module-hero-stats">${heroStatsHtml}</div>
+      </section>
+
+      <div class="hohap-toolbar">
+        <div class="segmented-control" role="tablist" aria-label="Chế độ trong Trộn đề thi thử">
+          <button type="button" class="seg-btn ${activeSubTab === "mix" ? "active" : ""}" data-mix-subtab="mix" role="tab">
+            ⚙️ Trộn đề theo bài (30 / 60 câu)
+          </button>
+          <button type="button" class="seg-btn is-leak-tab ${activeSubTab === "leak" ? "active" : ""}" data-mix-subtab="leak" role="tab">
+            🔥 Làm đề leak (${leakCount} câu)
+          </button>
+          <button type="button" class="seg-btn is-history-tab ${activeSubTab === "history" ? "active" : ""}" data-mix-subtab="history" role="tab">
+            📊 Lịch sử làm bài (${histCount})
+          </button>
+        </div>
+        <a href="#hohap" class="action-btn">← Quay lại thư mục Hô Hấp</a>
+      </div>
+    `;
+  }
+
+  function bindMixSubTabButtons(root) {
+    root.querySelectorAll(".seg-btn[data-mix-subtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextTab = btn.getAttribute("data-mix-subtab");
+        state.mixExam.subTab = nextTab;
+        state.mixExam.phase = "setup";
+        stopMixTimer();
+        renderMixExamView(root);
+      });
+    });
+  }
+
   function renderMixExamView(root) {
     const mx = state.mixExam;
+    ensureLeakTopicsInitialized();
 
+    // ========================================================================
+    // Phase D: Leak Instant-Explanation Practice Mode ("leak-practice")
+    // ========================================================================
+    if (mx.phase === "leak-practice") {
+      stopMixTimer();
+      const pool = getLeakQuiz().filter((it) => mx.leakSelectedTopics.has(it.topic));
+      root.innerHTML = `
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="#home">Trang chủ</a>
+          <span class="breadcrumb-sep">/</span>
+          <a href="#hohap">Hô Hấp</a>
+          <span class="breadcrumb-sep">/</span>
+          <a href="#mix-exam/leak" id="leak-bc-back">Trộn đề thi thử / Làm đề leak</a>
+          <span class="breadcrumb-sep">/</span>
+          <span class="breadcrumb-current">Ôn luyện giải thích ngay (${pool.length} câu)</span>
+        </nav>
+
+        <div class="hohap-toolbar">
+          <div class="segmented-control">
+            <button type="button" class="seg-btn is-leak-tab active">🔥 Ôn luyện Đề Leak (${pool.length} câu)</button>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="action-btn is-primary" id="leak-switch-blind-btn">🔒 Chuyển sang Thi thử ẩn đáp án</button>
+            <button type="button" class="action-btn" id="leak-practice-back-btn">← Quay lại thiết lập Đề Leak</button>
+          </div>
+        </div>
+
+        <div id="leak-practice-workspace"></div>
+      `;
+
+      const backToLeak = () => {
+        mx.phase = "setup";
+        mx.subTab = "leak";
+        renderMixExamView(root);
+      };
+      const bcBack = document.getElementById("leak-bc-back");
+      if (bcBack) {
+        bcBack.addEventListener("click", (e) => {
+          e.preventDefault();
+          backToLeak();
+        });
+      }
+      document.getElementById("leak-practice-back-btn").addEventListener("click", backToLeak);
+      document.getElementById("leak-switch-blind-btn").addEventListener("click", () => {
+        mx.leakPracticeMode = "exam";
+        startLeakExamRun(root);
+      });
+
+      const ws = document.getElementById("leak-practice-workspace");
+      renderQuizWorkspace(ws, {
+        scopeKey: `leak_practice_${[...mx.leakSelectedTopics].sort().join("|")}`,
+        title: `Ôn luyện Đề Leak (${pool.length} câu)`,
+        questions: pool,
+        isRetry: false,
+        showLessonFilter: true,
+        lessonsForFilter: DATA.lessons.filter((l) => pool.some((q) => q.lessonId === l.id)),
+        onWrongChanged: () => {}
+      });
+      return;
+    }
+
+    // ========================================================================
+    // Phase A: Setup & Sub-Tabs ("mix" | "leak" | "history")
+    // ========================================================================
     if (mx.phase === "setup") {
       stopMixTimer();
 
+      // ----------------------------------------------------------------------
+      // Sub-tab 2: 🔥 Làm đề leak
+      // ----------------------------------------------------------------------
+      if (mx.subTab === "leak") {
+        const topics = getLeakTopicsSummary();
+        const availPool = getLeakQuiz().filter((it) => mx.leakSelectedTopics.has(it.topic));
+        const availCount = availPool.length;
+        const targetCount = mx.leakCount === 0 ? availCount : Math.min(mx.leakCount, availCount);
+
+        const heroStats = `
+          <div class="stat-chip">
+            <strong>${LEAK_QUIZ.length}</strong>
+            <span>Câu Đề Leak</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${mx.leakSelectedTopics.size}/${topics.length}</strong>
+            <span>Phân môn chọn</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${availCount}</strong>
+            <span>Câu khả dụng</span>
+          </div>
+        `;
+        const subtitle =
+          "Tổng hợp toàn bộ kiến thức &amp; câu hỏi trọng tâm từ <strong>56 tài liệu gốc</strong> trong <code>E:\\Hohap\\đề leak</code> (Pretest, đề GHP/KTHP, ghi chú &amp; ảnh chụp phòng thi), chuẩn hóa 4 đáp án A–B–C–D theo chuẩn trắc nghiệm y khoa và đối chiếu giáo trình.";
+
+        const topicChecksHtml = topics
+          .map((tp) => {
+            const checked = mx.leakSelectedTopics.has(tp.name);
+            return `
+              <label class="leak-topic-check ${checked ? "is-checked" : ""}">
+                <input type="checkbox" value="${escapeHtml(tp.name)}" ${checked ? "checked" : ""} />
+                <div class="leak-topic-meta">
+                  <strong>${escapeHtml(tp.name)}</strong>
+                  <span>🔥 ${tp.count} câu hỏi đề leak</span>
+                </div>
+              </label>
+            `;
+          })
+          .join("");
+
+        root.innerHTML = `
+          ${renderMixTopShell("leak", heroStats, subtitle)}
+
+          <div class="mix-setup-wrap">
+            <div class="leak-intro-banner">
+              <div>
+                <h3>🔥 Bộ câu hỏi Đề Leak Module Hô hấp — Chuẩn hóa từ 56 tài liệu thực chiến</h3>
+                <p>Mọi chi tiết từng xuất hiện trong các bản ghi chú, ảnh chụp đề thi và Pretest chính thức đều đã được biên soạn thành câu hỏi 4 lựa chọn cân bằng độ dài, phương án nhiễu chặt chẽ, kèm giải thích chi tiết và trích dẫn giáo trình gốc.</p>
+              </div>
+              <span class="q-leak-badge" style="font-size:12.5px; padding:6px 12px;">✓ Đã đối chiếu 15 bài giáo trình</span>
+            </div>
+
+            <section class="mix-section-card">
+              <div class="mix-section-head">
+                <div>
+                  <h2>1. Chọn hình thức làm Đề Leak</h2>
+                  <p>Bạn có thể thi thử ẩn đáp án để chấm điểm thang 10 + lưu lịch sử, hoặc ôn luyện hiện giải thích ngay từng câu.</p>
+                </div>
+              </div>
+              <div class="mix-mode-grid">
+                <button type="button" class="mix-mode-card is-hard ${mx.leakPracticeMode === "exam" ? "active" : ""}" data-leak-pmode="exam">
+                  <div class="mix-mode-top">
+                    <span class="mix-mode-title">🔒 Thi thử Đề Leak (Ẩn đáp án)</span>
+                    <span class="mix-diff-badge is-hard">Lưu vào Lịch sử</span>
+                  </div>
+                  <p class="mix-mode-desc">Giấu toàn bộ đáp án cho đến khi bạn xác nhận nộp bài. Tự động phân bổ đều các phân môn đã chọn, chấm thang điểm 10 và ghi nhận các bài sai/quên vào Lịch sử làm bài.</p>
+                  <div class="leak-size-row" id="leak-size-selector">
+                    <span class="leak-size-btn ${mx.leakCount === 30 ? "active" : ""}" data-leak-size="30">30 câu (Giữa HP)</span>
+                    <span class="leak-size-btn ${mx.leakCount === 60 ? "active" : ""}" data-leak-size="60">60 câu (Cuối HP)</span>
+                    <span class="leak-size-btn ${mx.leakCount === 0 ? "active" : ""}" data-leak-size="0">Toàn bộ (${availCount} câu)</span>
+                  </div>
+                </button>
+
+                <button type="button" class="mix-mode-card ${mx.leakPracticeMode === "practice" ? "active" : ""}" data-leak-pmode="practice">
+                  <div class="mix-mode-top">
+                    <span class="mix-mode-title">📖 Ôn luyện Đề Leak (Giải thích ngay)</span>
+                    <span class="mix-diff-badge is-medium">Học thuộc từng câu</span>
+                  </div>
+                  <p class="mix-mode-desc">Chọn đáp án xong xem ngay đúng/sai, giải thích chi tiết cơ chế, nguồn file đề leak và trích dẫn sách giáo trình. Tự cuộn xuống câu dưới và lưu câu sai để làm lại.</p>
+                  <div class="mix-mode-meta">
+                    <span>📚 ${availCount} câu theo bộ lọc</span>
+                    <span>•</span>
+                    <span>🔒 Khóa đáp án sau khi chọn</span>
+                    <span>•</span>
+                    <span>⬇ Tự cuộn mượt</span>
+                  </div>
+                </button>
+              </div>
+            </section>
+
+            <section class="mix-section-card">
+              <div class="mix-section-head">
+                <div>
+                  <h2>2. Chọn phân môn Đề Leak muốn ôn / thi</h2>
+                  <p>Mặc định chọn đầy đủ cả 8 phân môn của Module Hô hấp.</p>
+                </div>
+                <div class="mix-quick-bar">
+                  <button type="button" class="action-btn is-primary" id="leak-topics-all">✓ Chọn tất cả (${topics.length})</button>
+                  <button type="button" class="action-btn" id="leak-topics-clear">✕ Bỏ chọn hết</button>
+                </div>
+              </div>
+              <div class="leak-topic-grid">${topicChecksHtml}</div>
+            </section>
+
+            <div class="mix-launch-bar">
+              <div class="mix-launch-summary">
+                <strong>
+                  ${
+                    availCount === 0
+                      ? "Chưa chọn phân môn nào — hãy tick ít nhất 1 phân môn ở trên"
+                      : mx.leakPracticeMode === "exam"
+                        ? `Thi thử Đề Leak ẩn đáp án: ${targetCount} câu (từ ${mx.leakSelectedTopics.size} phân môn)`
+                        : `Ôn luyện Đề Leak giải thích ngay: ${availCount} câu (từ ${mx.leakSelectedTopics.size} phân môn)`
+                  }
+                </strong>
+                <span>
+                  ${
+                    availCount === 0
+                      ? "Bấm “Chọn tất cả” để luyện toàn bộ 171 câu Đề Leak chuẩn hóa."
+                      : mx.leakPracticeMode === "exam"
+                        ? "Đáp án ẩn hoàn toàn tới khi bạn xác nhận nộp bài; điểm số và các bài sai/quên sẽ tự động lưu vào Lịch sử làm bài."
+                        : "Hiển thị đầy đủ giải thích, trích dẫn sách gốc và tên tài liệu leak cho từng câu hỏi."
+                  }
+                </span>
+              </div>
+              <button type="button" class="mix-start-btn is-leak-btn" id="leak-start-btn" ${availCount === 0 ? "disabled" : ""}>
+                ${
+                  mx.leakPracticeMode === "exam"
+                    ? `🔥 Bắt đầu Thi Đề Leak (${targetCount} câu) →`
+                    : `📖 Bắt đầu Ôn Đề Leak (${availCount} câu) →`
+                }
+              </button>
+            </div>
+          </div>
+        `;
+
+        bindMixSubTabButtons(root);
+
+        root.querySelectorAll(".mix-mode-card[data-leak-pmode]").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            if (e.target.closest(".leak-size-btn")) return;
+            mx.leakPracticeMode = btn.getAttribute("data-leak-pmode");
+            renderMixExamView(root);
+          });
+        });
+
+        root.querySelectorAll(".leak-size-btn[data-leak-size]").forEach((btn) => {
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            mx.leakPracticeMode = "exam";
+            mx.leakCount = parseInt(btn.getAttribute("data-leak-size"), 10);
+            renderMixExamView(root);
+          });
+        });
+
+        root.querySelectorAll('.leak-topic-check input[type="checkbox"]').forEach((cb) => {
+          cb.addEventListener("change", () => {
+            if (cb.checked) mx.leakSelectedTopics.add(cb.value);
+            else mx.leakSelectedTopics.delete(cb.value);
+            renderMixExamView(root);
+          });
+        });
+
+        document.getElementById("leak-topics-all").addEventListener("click", () => {
+          topics.forEach((t) => mx.leakSelectedTopics.add(t.name));
+          renderMixExamView(root);
+        });
+        document.getElementById("leak-topics-clear").addEventListener("click", () => {
+          mx.leakSelectedTopics.clear();
+          renderMixExamView(root);
+        });
+
+        document.getElementById("leak-start-btn").addEventListener("click", () => {
+          if (availCount === 0) return;
+          if (mx.leakPracticeMode === "practice") {
+            mx.phase = "leak-practice";
+            renderMixExamView(root);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          } else {
+            startLeakExamRun(root);
+          }
+        });
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // Sub-tab 3: 📊 Lịch sử làm bài (Thống kê bài hay quên & hay sai)
+      // ----------------------------------------------------------------------
+      if (mx.subTab === "history") {
+        const hist = state.mixHistory;
+        const weakData = computeWeakLessonHistoryStats();
+        const totalRuns = hist.length;
+        const avgScore =
+          totalRuns > 0 ? hist.reduce((s, r) => s + (Number(r.score10) || 0), 0) / totalRuns : 0;
+        const bestScore =
+          totalRuns > 0 ? Math.max(...hist.map((r) => Number(r.score10) || 0)) : 0;
+        const sumWrong = hist.reduce((s, r) => s + (r.wrong || 0), 0);
+        const sumBlank = hist.reduce((s, r) => s + (r.blank || 0), 0);
+
+        const heroStats = `
+          <div class="stat-chip">
+            <strong>${totalRuns}</strong>
+            <span>Đề đã thi</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${totalRuns > 0 ? avgScore.toFixed(1) : "—"}</strong>
+            <span>Điểm TB /10</span>
+          </div>
+          <div class="stat-chip">
+            <strong>${weakData.lessons.length}</strong>
+            <span>Bài cần ôn</span>
+          </div>
+        `;
+        const subtitle =
+          "Theo dõi toàn bộ các bài thi đã nộp trong mục <strong>Trộn đề thi thử</strong> &amp; <strong>Làm đề leak</strong>, tự động thống kê chi tiết những bài bạn <strong>hay sai</strong> và <strong>hay quên (bỏ trống)</strong> nhất để ôn trúng đích.";
+
+        let bodyHtml = "";
+        if (!totalRuns) {
+          bodyHtml = `
+            <div class="retry-empty-state" style="background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%); border-color: #c7d2fe;">
+              <h3 style="color:#312e81;">📊 Chưa có lịch sử làm bài nào</h3>
+              <p>Hãy tạo một đề thi thử (30 câu Giữa HP, 60 câu Kết thúc HP) hoặc làm thử một đề trong mục <strong>Làm đề leak</strong>. Sau khi bạn xác nhận nộp bài, hệ thống sẽ tự động lưu điểm số và thống kê các bài bạn hay quên, hay sai tại đây.</p>
+              <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+                <button type="button" class="action-btn is-primary" id="hist-go-mix-btn">⚙️ Trộn đề thi thử ngay</button>
+                <button type="button" class="action-btn" id="hist-go-leak-btn" style="border-color:#fdba74; color:#c2410c;">🔥 Làm đề leak ngay</button>
+              </div>
+            </div>
+          `;
+        } else {
+          const weakListHtml = weakData.lessons.length
+            ? weakData.lessons
+                .map((wl) => {
+                  const wrongPct = wl.total > 0 ? Math.round((wl.wrong / wl.total) * 100) : 0;
+                  const blankPct = wl.total > 0 ? Math.round((wl.blank / wl.total) * 100) : 0;
+                  return `
+                    <div class="weak-lesson-row">
+                      <div class="weak-lesson-top">
+                        <span class="weak-lesson-name">${escapeHtml(wl.label)}</span>
+                        <div class="weak-lesson-pills">
+                          <span class="weak-pill is-wrong">✕ Sai: ${wl.wrong} câu</span>
+                          <span class="weak-pill is-blank">○ Quên (bỏ trống): ${wl.blank} câu</span>
+                          <span class="weak-pill is-rate">Lỗi ${wl.errors}/${wl.total} câu (${wl.errRate}%)</span>
+                        </div>
+                      </div>
+                      <div class="weak-bar-track" title="Đỏ: chọn sai • Vàng: bỏ trống/quên">
+                        <div class="weak-bar-wrong" style="width:${wrongPct}%;"></div>
+                        <div class="weak-bar-blank" style="width:${blankPct}%;"></div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")
+            : `<div class="empty-state" style="padding:20px;">🎉 Xuất sắc! Bạn chưa có bài nào bị sai hay bỏ trống trong lịch sử thi thử.</div>`;
+
+          const letters = ["A", "B", "C", "D", "E"];
+          const attemptsHtml = hist
+            .map((rec) => {
+              const g = getGradeInfo(Number(rec.score10) || 0);
+              const isExp = Boolean(mx.expandedHistoryIds[rec.id]);
+              const missed = rec.missedItems || [];
+              const weakTags = (rec.lessonStats || [])
+                .filter((ls) => (ls.wrong || 0) + (ls.blank || 0) > 0)
+                .sort((a, b) => (b.wrong + b.blank) - (a.wrong + a.blank))
+                .slice(0, 4)
+                .map(
+                  (ls) =>
+                    `<span class="weak-pill ${ls.blank > ls.wrong ? "is-blank" : "is-wrong"}">${escapeHtml(
+                      ls.code || ls.label.split(":")[0]
+                    )}: ${ls.wrong > 0 ? `${ls.wrong} sai` : ""}${ls.wrong > 0 && ls.blank > 0 ? ", " : ""}${
+                      ls.blank > 0 ? `${ls.blank} quên` : ""
+                    }</span>`
+                )
+                .join("");
+
+              const missedDetailHtml =
+                isExp && missed.length
+                  ? `
+                    <div class="hist-missed-box">
+                      ${missed
+                        .map((mi, idx) => {
+                          const corL = letters[mi.ans] || String(mi.ans + 1);
+                          const corTxt = (mi.opts && mi.opts[mi.ans]) || "";
+                          const pickTxt =
+                            mi.isBlank || mi.picked === undefined
+                              ? `<strong style="color:#b45309;">Bỏ trống (quên chưa chọn)</strong>`
+                              : `<strong style="color:#dc2626;">${letters[mi.picked] || mi.picked + 1}. ${escapeHtml(
+                                  (mi.opts && mi.opts[mi.picked]) || ""
+                                )}</strong>`;
+                          return `
+                            <div class="hist-missed-item ${mi.isBlank ? "is-blank-item" : ""}">
+                              <div class="hist-missed-q">
+                                ${idx + 1}. [${escapeHtml(mi.lessonCode || mi.lessonId)}] ${escapeHtml(mi.q)}
+                              </div>
+                              <div class="hist-missed-ans">
+                                • Bạn chọn: ${pickTxt} &nbsp;|&nbsp; Đáp án đúng: <strong style="color:#15803d;">${corL}. ${escapeHtml(
+                            corTxt
+                          )}</strong>
+                                ${mi.exp ? `<div style="margin-top:4px; color:#475569;">💡 ${escapeHtml(mi.exp)}</div>` : ""}
+                              </div>
+                            </div>
+                          `;
+                        })
+                        .join("")}
+                    </div>
+                  `
+                  : "";
+
+              return `
+                <article class="hist-attempt-card">
+                  <div class="hist-attempt-head">
+                    <div class="hist-attempt-left">
+                      <div class="hist-score-box" style="background:${g.color};">
+                        <strong>${Number(rec.score10 || 0).toFixed(2)}</strong>
+                        <span>/ 10 điểm</span>
+                      </div>
+                      <div>
+                        <div class="hist-attempt-title">${g.emoji} ${escapeHtml(rec.modeLabel)}</div>
+                        <div class="hist-attempt-sub">
+                          🗓 ${escapeHtml(formatDateTime(rec.timestamp))} &nbsp;•&nbsp; ⏱ ${formatDuration(rec.elapsedSec)} &nbsp;•&nbsp; ${g.label}
+                        </div>
+                      </div>
+                    </div>
+                    <div class="hist-attempt-pills">
+                      <span class="metric-pill good">✓ Đúng ${rec.correct}/${rec.total}</span>
+                      ${rec.wrong > 0 ? `<span class="metric-pill bad">✕ Sai ${rec.wrong}</span>` : ""}
+                      ${rec.blank > 0 ? `<span class="weak-pill is-blank">○ Quên ${rec.blank}</span>` : ""}
+                      ${
+                        missed.length > 0
+                          ? `<button type="button" class="action-btn" data-hist-toggle="${rec.id}">
+                               ${isExp ? "▲ Ẩn câu sai/quên" : `👁 Xem ${missed.length} câu sai/quên`}
+                             </button>`
+                          : ""
+                      }
+                      <button type="button" class="action-btn" data-hist-del="${rec.id}" title="Xóa lần thi này">✕</button>
+                    </div>
+                  </div>
+                  ${weakTags ? `<div class="weak-lesson-pills"><span style="font-size:12px; color:var(--text-muted); font-weight:700;">Bài hay nhầm trong đề:</span> ${weakTags}</div>` : ""}
+                  ${missedDetailHtml}
+                </article>
+              `;
+            })
+            .join("");
+
+          bodyHtml = `
+            <div class="mix-setup-wrap">
+              <div class="hist-kpi-grid">
+                <div class="hist-kpi-card is-accent">
+                  <strong>${totalRuns}</strong>
+                  <span>Tổng số đề đã thi</span>
+                </div>
+                <div class="hist-kpi-card">
+                  <strong>${avgScore.toFixed(2)}</strong>
+                  <span>Điểm trung bình (/10)</span>
+                </div>
+                <div class="hist-kpi-card is-good">
+                  <strong>${bestScore.toFixed(2)}</strong>
+                  <span>Điểm cao nhất (/10)</span>
+                </div>
+                <div class="hist-kpi-card is-wrong">
+                  <strong>${sumWrong}</strong>
+                  <span>Tổng lượt chọn sai</span>
+                </div>
+                <div class="hist-kpi-card is-blank">
+                  <strong>${sumBlank}</strong>
+                  <span>Tổng lượt quên (bỏ trống)</span>
+                </div>
+              </div>
+
+              <section class="mix-section-card">
+                <div class="mix-section-head">
+                  <div>
+                    <h2>🎯 Thống kê các bài học hay QUÊN &amp; hay SAI</h2>
+                    <p>Sắp xếp từ bài có nhiều câu sai và bỏ trống nhất qua tất cả các lần thi thử để bạn tập trung ôn lại.</p>
+                  </div>
+                  <div class="mix-quick-bar">
+                    ${
+                      weakData.lessons.length > 0
+                        ? `<button type="button" class="action-btn is-primary" id="hist-practice-weak-lessons-btn">
+                             🎯 Chọn &amp; Trộn đề các bài hay sai/quên (${Math.min(8, weakData.lessons.length)} bài)
+                           </button>`
+                        : ""
+                    }
+                    ${
+                      weakData.uniqueMissed.length > 0
+                        ? `<button type="button" class="action-btn" id="hist-retry-missed-btn" style="border-color:#fca5a5; color:#b91c1c;">
+                             🔁 Làm lại ngay ${weakData.uniqueMissed.length} câu từng sai &amp; quên
+                           </button>`
+                        : ""
+                    }
+                  </div>
+                </div>
+                <div class="weak-lessons-list">${weakListHtml}</div>
+              </section>
+
+              <section class="mix-section-card">
+                <div class="mix-section-head">
+                  <div>
+                    <h2>📜 Lịch sử từng lần làm bài (${totalRuns} đề gần nhất)</h2>
+                    <p>Bấm “Xem câu sai/quên” để rà soát lại chính xác câu bạn đã nhầm hoặc bỏ trống trong từng đề.</p>
+                  </div>
+                  <button type="button" class="action-btn" id="hist-clear-all-btn" style="color:#b91c1c;">🗑 Xóa toàn bộ lịch sử</button>
+                </div>
+                <div class="hist-attempt-list">${attemptsHtml}</div>
+              </section>
+            </div>
+          `;
+        }
+
+        root.innerHTML = `${renderMixTopShell("history", heroStats, subtitle)}${bodyHtml}`;
+        bindMixSubTabButtons(root);
+
+        const goMixBtn = document.getElementById("hist-go-mix-btn");
+        if (goMixBtn) {
+          goMixBtn.addEventListener("click", () => {
+            mx.subTab = "mix";
+            renderMixExamView(root);
+          });
+        }
+        const goLeakBtn = document.getElementById("hist-go-leak-btn");
+        if (goLeakBtn) {
+          goLeakBtn.addEventListener("click", () => {
+            mx.subTab = "leak";
+            renderMixExamView(root);
+          });
+        }
+
+        const weakLessonsBtn = document.getElementById("hist-practice-weak-lessons-btn");
+        if (weakLessonsBtn) {
+          weakLessonsBtn.addEventListener("click", () => {
+            mx.selectedLessonIds.clear();
+            weakData.lessons
+              .slice(0, 8)
+              .filter((x) => Boolean(getLessonById(x.lessonId)))
+              .forEach((x) => mx.selectedLessonIds.add(x.lessonId));
+            mx.subTab = "mix";
+            mx.phase = "setup";
+            showToast(`Đã tự động tick ${mx.selectedLessonIds.size} bài bạn hay sai/quên nhất!`);
+            renderMixExamView(root);
+          });
+        }
+
+        const retryMissedBtn = document.getElementById("hist-retry-missed-btn");
+        if (retryMissedBtn) {
+          retryMissedBtn.addEventListener("click", () => {
+            const retryItems = weakData.uniqueMissed
+              .filter((mi) => Array.isArray(mi.opts) && mi.opts.length >= 2)
+              .map((mi) => ({
+                uid: mi.uid,
+                lessonId: mi.lessonId || "bai1",
+                lessonCode: mi.lessonCode || mi.lessonId || "Ôn tập",
+                q: mi.q,
+                opts: mi.opts,
+                ans: mi.ans,
+                source: mi.source || "Lịch sử sai & quên",
+                exp: mi.exp || "",
+                quote: mi.quote || "",
+                ref: mi.ref || "",
+                refLid: mi.lessonId || "bai1",
+                tag: mi.tag || "core",
+                diff: mi.diff || "hard",
+                isLeak: Boolean(mi.isLeak)
+              }));
+            if (!retryItems.length) {
+              showToast("Không có câu sai/quên nào để làm lại.");
+              return;
+            }
+            shuffleInPlace(retryItems);
+            mx.examKind = "retry_weak";
+            mx.examTitle = `Ôn lại các câu hay sai & quên — ${retryItems.length} câu`;
+            mx.items = retryItems;
+            mx.answers = {};
+            mx.expandedExplain = {};
+            mx.reviewFilter = "all";
+            mx.startedAt = Date.now();
+            mx.elapsedSec = 0;
+            mx.phase = "taking";
+            showToast(`Bắt đầu làm lại ${retryItems.length} câu bạn từng sai hoặc bỏ trống!`);
+            renderMixExamView(root);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          });
+        }
+
+        root.querySelectorAll("[data-hist-toggle]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = btn.getAttribute("data-hist-toggle");
+            mx.expandedHistoryIds[id] = !mx.expandedHistoryIds[id];
+            renderMixExamView(root);
+          });
+        });
+
+        root.querySelectorAll("[data-hist-del]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const id = btn.getAttribute("data-hist-del");
+            deleteMixHistoryRecord(id);
+            showToast("Đã xóa 1 bản ghi khỏi lịch sử làm bài.");
+            renderMixExamView(root);
+          });
+        });
+
+        const clearAllBtn = document.getElementById("hist-clear-all-btn");
+        if (clearAllBtn) {
+          clearAllBtn.addEventListener("click", () => {
+            clearAllMixHistory();
+            mx.expandedHistoryIds = {};
+            showToast("Đã xóa toàn bộ lịch sử làm bài.");
+            renderMixExamView(root);
+          });
+        }
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // Sub-tab 1: ⚙️ Trộn đề theo bài (30 câu Giữa HP / 60 câu Kết thúc HP)
+      // ----------------------------------------------------------------------
       const allLessons = getSortedAllLessons();
       const selectedIds = mx.selectedLessonIds;
       const targetCount = mx.mode === "final" ? 60 : 30;
+      const weakHist = computeWeakLessonHistoryStats();
+      const weakByLessonId = new Map(weakHist.lessons.map((w) => [w.lessonId, w]));
 
-      // Compute available counts for currently ticked lessons
       let availTotal = 0;
       let availClin = 0;
+      let availTheory = 0;
       let availHard = 0;
       selectedIds.forEach((lid) => {
         const qs = getLessonQuiz(lid);
         availTotal += qs.length;
         qs.forEach((it) => {
           if (it.tag === "case" || it.tag === "clinical") availClin++;
+          else availTheory++;
           if (it.diff === "hard") availHard++;
         });
       });
@@ -1273,14 +2205,19 @@
             .map((l) => {
               const qs = getLessonQuiz(l.id);
               const clinCnt = qs.filter((x) => x.tag === "case" || x.tag === "clinical").length;
+              const theoryCnt = qs.length - clinCnt;
               const hardCnt = qs.filter((x) => x.diff === "hard").length;
               const checked = selectedIds.has(l.id);
+              const wk = weakByLessonId.get(l.id);
+              const weakHint = wk
+                ? ` • <span style="color:#b91c1c; font-weight:700;">⚠️ ${wk.wrong} sai / ${wk.blank} quên</span>`
+                : "";
               return `
                 <label class="mix-lesson-check ${checked ? "is-checked" : ""}" data-mix-lid="${l.id}">
                   <input type="checkbox" value="${l.id}" ${checked ? "checked" : ""} />
                   <div class="mix-lesson-check-body">
                     <span class="mix-lesson-check-title">${escapeHtml(l.code)}: ${escapeHtml(l.title)}</span>
-                    <span class="mix-lesson-check-meta">📝 ${qs.length} câu • 🩺 ${clinCnt} lâm sàng • 🔥 ${hardCnt} câu khó</span>
+                    <span class="mix-lesson-check-meta">📝 ${qs.length} câu • 📚 ${theoryCnt} lý thuyết • 🩺 ${clinCnt} lâm sàng • 🔥 ${hardCnt} khó${weakHint}</span>
                   </div>
                 </label>
               `;
@@ -1304,53 +2241,32 @@
         })
         .join("");
 
-      root.innerHTML = `
-        <nav class="breadcrumb" aria-label="Breadcrumb">
-          <a href="#home">Trang chủ</a>
-          <span class="breadcrumb-sep">/</span>
-          <a href="#hohap">Hô Hấp</a>
-          <span class="breadcrumb-sep">/</span>
-          <span class="breadcrumb-current">Trộn đề thi thử</span>
-        </nav>
-
-        <section class="module-hero" style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 48%, #0f766e 100%);">
-          <div class="module-hero-left">
-            <div class="module-hero-icon" aria-hidden="true">${ICONS.mix}</div>
-            <div>
-              <span class="module-eyebrow">THƯ MỤC CON • THI THỬ LÂM SÀNG ẨN ĐÁP ÁN</span>
-              <h1>Trộn đề thi thử</h1>
-              <p>Tick chọn các bài học bạn muốn kiểm tra. Hệ thống sẽ tự động chọn lọc <strong>những câu hỏi hay nhất, giàu ý nghĩa lâm sàng nhất</strong>, trộn thành bài thi hoàn chỉnh và <strong>chỉ mở đáp án + chấm thang điểm 10 sau khi bạn xác nhận làm xong</strong>.</p>
-            </div>
-          </div>
-          <div class="module-hero-stats">
-            <div class="stat-chip">
-              <strong id="mix-hero-selected">${selectedIds.size}/${allLessons.length}</strong>
-              <span>Bài đã tick</span>
-            </div>
-            <div class="stat-chip">
-              <strong id="mix-hero-target">${targetCount}</strong>
-              <span>Số câu đề</span>
-            </div>
-            <div class="stat-chip">
-              <strong id="mix-hero-avail">${availTotal}</strong>
-              <span>Câu khả dụng</span>
-            </div>
-          </div>
-        </section>
-
-        <div class="hohap-toolbar">
-          <div class="segmented-control">
-            <button type="button" class="seg-btn active">⚙️ Thiết lập đề thi thử</button>
-          </div>
-          <a href="#hohap" class="action-btn">← Quay lại thư mục Hô Hấp</a>
+      const heroStats = `
+        <div class="stat-chip">
+          <strong id="mix-hero-selected">${selectedIds.size}/${allLessons.length}</strong>
+          <span>Bài đã tick</span>
         </div>
+        <div class="stat-chip">
+          <strong id="mix-hero-target">${targetCount}</strong>
+          <span>Số câu đề</span>
+        </div>
+        <div class="stat-chip">
+          <strong id="mix-hero-avail">${availTotal}</strong>
+          <span>Câu khả dụng</span>
+        </div>
+      `;
+      const subtitle =
+        "Tick chọn các bài học bạn muốn kiểm tra. Hệ thống tự động tuyển chọn cân bằng <strong>cả câu lý thuyết trọng tâm HAY NHẤT lẫn câu lâm sàng giá trị</strong>, chỉ mở đáp án sau khi xác nhận nộp bài và tự động lưu <strong>Lịch sử làm bài</strong>.";
+
+      root.innerHTML = `
+        ${renderMixTopShell("mix", heroStats, subtitle)}
 
         <div class="mix-setup-wrap">
           <section class="mix-section-card">
             <div class="mix-section-head">
               <div>
                 <h2>1. Chọn chế độ &amp; độ khó đề thi</h2>
-                <p>Mỗi chế độ có cơ chế chọn lọc độ khó khác nhau, luôn ưu tiên các câu hay &amp; có ý nghĩa lâm sàng nhất.</p>
+                <p>Mỗi đề kết hợp hài hòa giữa <strong>câu lý thuyết HAY NHẤT</strong> (cơ chế, phân biệt, bẫy thi, thông số) và <strong>câu lâm sàng</strong> theo đúng độ khó mục tiêu.</p>
               </div>
             </div>
             <div class="mix-mode-grid">
@@ -1359,13 +2275,13 @@
                   <span class="mix-mode-title">📘 Thi Giữa Học Phần (30 câu)</span>
                   <span class="mix-diff-badge is-medium">Độ khó: Trung bình – Khá</span>
                 </div>
-                <p class="mix-mode-desc">Tuyển chọn 30 câu hỏi lâm sàng &amp; cơ chế trọng tâm ở mức độ trung bình – khá, cân bằng đều giữa các bài đã chọn. Phù hợp ôn thi giữa học phần.</p>
+                <p class="mix-mode-desc">Tuyển chọn 30 câu lý thuyết hay &amp; lâm sàng cốt lõi ở mức độ trung bình – khá, phân bổ đều giữa các bài bạn đã tick. Phù hợp ôn kiểm tra giữa học phần.</p>
                 <div class="mix-mode-meta">
-                  <span>🎯 30 câu chọn lọc</span>
+                  <span>🎯 30 câu hay cân bằng</span>
                   <span>•</span>
                   <span>🔒 Ẩn đáp án tới khi nộp</span>
                   <span>•</span>
-                  <span>📊 Thang điểm 10</span>
+                  <span>📊 Lưu lịch sử &amp; điểm /10</span>
                 </div>
               </button>
 
@@ -1374,13 +2290,13 @@
                   <span class="mix-mode-title">🏆 Kết Thúc Học Phần (60 câu)</span>
                   <span class="mix-diff-badge is-hard">Độ khó: Khó &amp; Chuyên sâu</span>
                 </div>
-                <p class="mix-mode-desc">Ưu tiên mạnh các câu hỏi khó hơn &amp; chuyên sâu lâm sàng nhất: ca bệnh nhiều dữ kiện, tính toán khí máu, chẩn đoán phân biệt, xử trí/độc tính thuốc và bẫy ngoại trừ.</p>
+                <p class="mix-mode-desc">Ưu tiên mạnh các câu lý thuyết phân biệt khó, cơ chế chuyên sâu, ca bệnh nhiều dữ kiện, tính toán khí máu, tương tác/ADR thuốc và bẫy ngoại trừ sát đề thi cuối kỳ.</p>
                 <div class="mix-mode-meta">
                   <span>🔥 60 câu nâng cao</span>
                   <span>•</span>
                   <span>🔒 Ẩn đáp án tới khi nộp</span>
                   <span>•</span>
-                  <span>📊 Thang điểm 10</span>
+                  <span>📊 Lưu lịch sử &amp; điểm /10</span>
                 </div>
               </button>
             </div>
@@ -1390,12 +2306,17 @@
             <div class="mix-section-head">
               <div>
                 <h2>2. Tick chọn các bài học muốn đưa vào đề</h2>
-                <p>Bạn có thể chọn 1 bài, vài bài theo nhóm phân môn, hoặc toàn bộ 15 bài học.</p>
+                <p>Bạn có thể chọn 1 bài, vài bài theo nhóm phân môn, các bài hay sai/quên trong lịch sử, hoặc toàn bộ 15 bài học.</p>
               </div>
               <div class="mix-quick-bar">
                 <button type="button" class="action-btn is-primary" id="mix-select-all">✓ Chọn tất cả (15 bài)</button>
                 <button type="button" class="action-btn" id="mix-select-midterm">📘 Giữa kỳ (Bài 1–8)</button>
                 <button type="button" class="action-btn" id="mix-select-second">📕 Nửa sau (Bài 9–CĐHA)</button>
+                ${
+                  weakHist.lessons.length > 0
+                    ? `<button type="button" class="action-btn" id="mix-select-weak" style="border-color:#fca5a5; color:#b91c1c;">⚠️ Bài hay sai/quên (${weakHist.lessons.length})</button>`
+                    : ""
+                }
                 <button type="button" class="action-btn" id="mix-clear-all">✕ Bỏ chọn hết</button>
               </div>
             </div>
@@ -1414,10 +2335,10 @@
               <span id="mix-summary-sub" class="${isShortPool ? "mix-launch-warn" : ""}">
                 ${
                   selectedIds.size === 0
-                    ? "Gợi ý: Bấm “Giữa kỳ (Bài 1–8)” hoặc “Chọn tất cả (15 bài)” để chọn nhanh."
+                    ? "Gợi ý: Bấm “Giữa kỳ (Bài 1–8)”, “Chọn tất cả (15 bài)” hoặc chuyển sang tab 🔥 Làm đề leak."
                     : isShortPool
                       ? `Lưu ý: Các bài đã tick có tổng ${availTotal} câu (ít hơn ${targetCount}), hệ thống sẽ lấy toàn bộ ${actualCount} câu hay nhất hiện có.`
-                      : `Nguồn khả dụng: ${availTotal} câu (gồm ${availClin} câu lâm sàng & ${availHard} câu độ khó cao) — đáp án sẽ ẩn hoàn toàn cho đến khi bạn xác nhận nộp bài.`
+                      : `Nguồn khả dụng: ${availTotal} câu (gồm ${availTheory} câu lý thuyết, ${availClin} câu lâm sàng & ${availHard} câu khó) — đáp án ẩn hoàn toàn tới khi nộp bài.`
                 }
               </span>
             </div>
@@ -1428,7 +2349,8 @@
         </div>
       `;
 
-      // Bind mode switches
+      bindMixSubTabButtons(root);
+
       root.querySelectorAll(".mix-mode-card[data-mix-mode]").forEach((btn) => {
         btn.addEventListener("click", () => {
           mx.mode = btn.getAttribute("data-mix-mode");
@@ -1436,7 +2358,6 @@
         });
       });
 
-      // Bind individual lesson checkboxes
       root.querySelectorAll('.mix-lesson-check input[type="checkbox"]').forEach((cb) => {
         cb.addEventListener("change", () => {
           const lid = cb.value;
@@ -1446,7 +2367,6 @@
         });
       });
 
-      // Bind per-folder group toggle
       root.querySelectorAll(".mix-group-toggle-btn[data-toggle-group]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const folder = getFolderById(btn.getAttribute("data-toggle-group"));
@@ -1461,7 +2381,6 @@
         });
       });
 
-      // Bind quick presets
       document.getElementById("mix-select-all").addEventListener("click", () => {
         allLessons.forEach((l) => selectedIds.add(l.id));
         renderMixExamView(root);
@@ -1477,12 +2396,21 @@
         ["bai9", "bai10", "bai11", "bai12", "bai13", "bai14", "cdha-slides"].forEach((id) => selectedIds.add(id));
         renderMixExamView(root);
       });
+      const selWeakBtn = document.getElementById("mix-select-weak");
+      if (selWeakBtn) {
+        selWeakBtn.addEventListener("click", () => {
+          selectedIds.clear();
+          weakHist.lessons
+            .filter((x) => Boolean(getLessonById(x.lessonId)))
+            .forEach((x) => selectedIds.add(x.lessonId));
+          renderMixExamView(root);
+        });
+      }
       document.getElementById("mix-clear-all").addEventListener("click", () => {
         selectedIds.clear();
         renderMixExamView(root);
       });
 
-      // Start exam!
       document.getElementById("mix-start-exam-btn").addEventListener("click", () => {
         if (selectedIds.size === 0) return;
         startMixExamRun(root);
@@ -1492,12 +2420,34 @@
 
     // ========================================================================
     // Phase B ("taking" — Hidden Answers) & Phase C ("submitted" — Full Review)
+    // Supports: Mix Exam (30/60), Leak Exam (30/60/All), and Retry Weak Exam
     // ========================================================================
     const isSubmitted = mx.phase === "submitted";
-    const isFinalMode = mx.mode === "final";
-    const modeTitle = isFinalMode
-      ? `Kết thúc học phần — ${mx.items.length} câu (Độ khó: Khó & Chuyên sâu)`
-      : `Thi giữa học phần — ${mx.items.length} câu (Độ khó: Trung bình – Khá)`;
+    const isLeakRun = mx.examKind === "leak";
+    const isRetryWeakRun = mx.examKind === "retry_weak";
+    const isFinalMode = !isLeakRun && !isRetryWeakRun && mx.mode === "final";
+
+    const modeTitle =
+      mx.examTitle ||
+      (isFinalMode
+        ? `Kết thúc học phần — ${mx.items.length} câu (Độ khó: Khó & Chuyên sâu)`
+        : `Thi giữa học phần — ${mx.items.length} câu (Độ khó: Trung bình – Khá)`);
+
+    const pillLabel = isLeakRun
+      ? `🔥 Đề Leak • ${mx.items.length} câu`
+      : isRetryWeakRun
+        ? `🔁 Ôn lại sai & quên • ${mx.items.length} câu`
+        : isFinalMode
+          ? "🏆 Cuối HP • Độ khó: Khó"
+          : "📘 Giữa HP • Độ khó: Trung bình";
+
+    const crumbCurrent = isLeakRun
+      ? `Làm đề leak (${mx.items.length} câu)`
+      : isRetryWeakRun
+        ? `Làm lại câu sai & quên (${mx.items.length} câu)`
+        : isFinalMode
+          ? "Kết thúc học phần (60 câu)"
+          : "Giữa học phần (30 câu)";
 
     const stats = computeQuizStats(mx.items, mx.answers);
     const letters = ["A", "B", "C", "D", "E"];
@@ -1560,12 +2510,13 @@
             else if (isWrong) cardCls = "is-wrong";
             else if (isBlank) cardCls = "is-blank-review";
 
-            const clinBadge =
-              item.tag === "case"
+            const typeBadge = item.isLeak
+              ? `<span class="q-leak-badge">🔥 Đề Leak</span>`
+              : item.tag === "case"
                 ? `<span class="q-clin-badge is-case">🩺 Ca lâm sàng</span>`
                 : item.tag === "clinical"
                   ? `<span class="q-clin-badge is-clinical">⭐ Lâm sàng</span>`
-                  : "";
+                  : `<span class="q-theory-badge">📚 Lý thuyết hay</span>`;
 
             const diffBadge =
               item.diff === "hard"
@@ -1608,7 +2559,7 @@
                   explainSlotHtml = `
                     <div class="q-explain-box is-wrong-exp">
                       <div class="q-explain-head">
-                        <span class="q-explain-title">○ Bỏ trống chưa chọn — Đáp án đúng là ${correctLetter}</span>
+                        <span class="q-explain-title">○ Quên / Bỏ trống chưa chọn — Đáp án đúng là ${correctLetter}</span>
                       </div>
                       <p class="q-explain-text">Đáp án chính xác là <strong>${correctLetter}. ${escapeHtml(correctText)}</strong>. ${escapeHtml(item.exp)}</p>
                       <div class="q-book-quote">
@@ -1639,10 +2590,10 @@
                 <div class="q-card-head">
                   <div class="q-card-badges" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span class="q-number-badge">Câu ${num}</span>
-                    ${clinBadge}
+                    ${typeBadge}
                     ${diffBadge}
                     <span class="q-source-tag" style="color:var(--brand-purple); font-weight:700;">${escapeHtml(item.lessonCode)}</span>
-                    ${isBlank ? `<span class="retry-pill-badge">○ Bỏ trống</span>` : ""}
+                    ${isBlank ? `<span class="retry-pill-badge">○ Quên / Bỏ trống</span>` : ""}
                   </div>
                   <span class="q-source-tag">${isSubmitted ? `Nguồn: ${escapeHtml(item.source)}` : "🔒 Đáp án đang ẩn"}</span>
                 </div>
@@ -1666,13 +2617,14 @@
             </div>
             <div class="quiz-finish-banner-text">
               <h4>${gradeAfterSubmit.emoji} Kết quả: ${gradeAfterSubmit.label} • ⏱ ${formatDuration(mx.elapsedSec)}</h4>
-              <p>Đúng <strong>${stats.correct}/${stats.total}</strong> câu • Sai <strong>${stats.wrong}</strong>${stats.unanswered > 0 ? ` • Bỏ trống <strong>${stats.unanswered}</strong>` : ""}${stats.clinTotal > 0 ? ` • Câu lâm sàng đúng: <strong>${stats.clinCorrect}/${stats.clinTotal}</strong>` : ""}.</p>
+              <p>Đúng <strong>${stats.correct}/${stats.total}</strong> câu • Sai <strong>${stats.wrong}</strong>${stats.unanswered > 0 ? ` • Quên/bỏ trống <strong>${stats.unanswered}</strong>` : ""} • Đã tự động lưu vào <strong>Lịch sử làm bài</strong>.</p>
             </div>
           </div>
           <div class="quiz-finish-banner-actions">
-            <button type="button" class="action-btn is-primary" id="mix-reopen-score-btn">📊 Mở bảng điểm (/10)</button>
+            <button type="button" class="action-btn is-primary" id="mix-reopen-score-btn">📊 Bảng điểm (/10)</button>
+            <button type="button" class="action-btn" id="mix-goto-history-btn">📜 Lịch sử &amp; thống kê</button>
             <button type="button" class="action-btn" id="mix-reshuffle-new-btn">🔄 Trộn đề mới</button>
-            <button type="button" class="action-btn" id="mix-back-setup-btn2">⚙️ Chọn lại bài</button>
+            <button type="button" class="action-btn" id="mix-back-setup-btn2">⚙️ Thiết lập</button>
           </div>
         </div>
       `
@@ -1685,7 +2637,7 @@
             Tất cả (${stats.total})
           </button>
           <button type="button" class="chip-filter ${mx.reviewFilter === "wrong" ? "active" : ""}" data-mix-rfilter="wrong">
-            ❌ Sai &amp; bỏ trống (${stats.wrong + stats.unanswered})
+            ❌ Sai &amp; quên (${stats.wrong + stats.unanswered})
           </button>
           <button type="button" class="chip-filter ${mx.reviewFilter === "correct" ? "active" : ""}" data-mix-rfilter="correct">
             ✓ Câu đúng (${stats.correct})
@@ -1693,6 +2645,12 @@
         </div>
       `
       : "";
+
+    const navScopeLabel = isLeakRun
+      ? `${mx.items.length} câu Đề Leak từ ${mx.leakSelectedTopics.size} phân môn`
+      : isRetryWeakRun
+        ? `${mx.items.length} câu sai & quên từ Lịch sử`
+        : `${mx.items.length} câu từ ${mx.selectedLessonIds.size} bài đã chọn`;
 
     root.innerHTML = `
       <nav class="breadcrumb" aria-label="Breadcrumb">
@@ -1702,13 +2660,13 @@
         <span class="breadcrumb-sep">/</span>
         <a href="#mix-exam" id="mix-bc-setup">Trộn đề thi thử</a>
         <span class="breadcrumb-sep">/</span>
-        <span class="breadcrumb-current">${isFinalMode ? "Kết thúc học phần (60 câu)" : "Giữa học phần (30 câu)"}</span>
+        <span class="breadcrumb-current">${escapeHtml(crumbCurrent)}</span>
       </nav>
 
       <div class="quiz-workspace">
         <div class="quiz-stats-bar">
           <div class="quiz-metrics">
-            <span class="metric-pill accent">${isFinalMode ? "🏆 Cuối HP • Độ khó: Khó" : "📘 Giữa HP • Độ khó: Trung bình"}</span>
+            <span class="metric-pill accent">${escapeHtml(pillLabel)}</span>
             <span class="metric-pill" id="mix-progress-pill">
               ${isSubmitted ? `✓ Đúng: ${stats.correct}/${stats.total}` : `Đã chọn: ${stats.answered}/${stats.total}`}
             </span>
@@ -1723,13 +2681,14 @@
                   <button type="button" class="action-btn ${state.autoScroll ? "is-primary" : ""}" id="mix-autoscroll-btn">
                     ${state.autoScroll ? "⬇ Tự cuộn: Bật" : "⬇ Tự cuộn: Tắt"}
                   </button>
-                  <button type="button" class="action-btn" id="mix-back-setup-btn">⚙️ Chọn lại bài</button>
+                  <button type="button" class="action-btn" id="mix-back-setup-btn">⚙️ Quay lại thiết lập</button>
                   <button type="button" class="mix-submit-btn" id="mix-submit-top-btn">✅ Xác nhận nộp bài</button>
                 `
                 : `
                   <button type="button" class="action-btn is-primary" id="mix-score-top-btn">📊 Bảng điểm (/10)</button>
-                  <button type="button" class="action-btn" id="mix-new-top-btn">🔄 Trộn đề mới</button>
-                  <button type="button" class="action-btn" id="mix-back-setup-btn">⚙️ Chọn lại bài</button>
+                  <button type="button" class="action-btn" id="mix-history-top-btn">📜 Lịch sử</button>
+                  <button type="button" class="action-btn" id="mix-new-top-btn">🔄 Đề mới</button>
+                  <button type="button" class="action-btn" id="mix-back-setup-btn">⚙️ Thiết lập</button>
                 `
             }
           </div>
@@ -1746,8 +2705,8 @@
 
         <div class="mix-nav-panel">
           <div class="mix-nav-head">
-            <span>📋 Phiếu trả lời nhanh (${mx.items.length} câu từ ${mx.selectedLessonIds.size} bài đã chọn)</span>
-            <span>${isSubmitted ? "🟢 Đúng • 🔴 Sai • ⚪ Bỏ trống" : "🟣 Đã chọn • ⚪ Chưa chọn — bấm số câu để nhảy nhanh"}</span>
+            <span>📋 Phiếu trả lời nhanh (${escapeHtml(navScopeLabel)})</span>
+            <span>${isSubmitted ? "🟢 Đúng • 🔴 Sai • ⚪ Quên/bỏ trống" : "🟣 Đã chọn • ⚪ Chưa chọn — bấm số câu để nhảy nhanh"}</span>
           </div>
           <div class="mix-nav-grid" id="mix-nav-grid">${navButtonsHtml}</div>
         </div>
@@ -1762,7 +2721,7 @@
               <div class="mix-submit-footer">
                 <div>
                   <strong id="mix-footer-progress">Tiến độ bài thi: đã chọn ${stats.answered} / ${stats.total} câu</strong>
-                  <span>Chỉ khi bạn bấm xác nhận nộp bài, hệ thống mới mở đáp án, hiện giải thích trích dẫn sách và chấm điểm thang 10.</span>
+                  <span>Chỉ khi bạn bấm xác nhận nộp bài, hệ thống mới mở đáp án, hiện giải thích trích dẫn sách, chấm điểm thang 10 và lưu Lịch sử làm bài.</span>
                 </div>
                 <button type="button" class="mix-submit-btn" id="mix-submit-bottom-btn">✅ Xác nhận hoàn thành &amp; Xem đáp án</button>
               </div>
@@ -1772,29 +2731,42 @@
       </div>
     `;
 
-    // Breadcrumb back to setup
+    const goBackSetup = () => {
+      stopMixTimer();
+      mx.phase = "setup";
+      if (isLeakRun) mx.subTab = "leak";
+      else if (isRetryWeakRun) mx.subTab = "history";
+      else mx.subTab = "mix";
+      renderMixExamView(root);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const goHistoryTab = () => {
+      stopMixTimer();
+      mx.phase = "setup";
+      mx.subTab = "history";
+      renderMixExamView(root);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const startFreshSameMode = () => {
+      if (isLeakRun) startLeakExamRun(root);
+      else if (isRetryWeakRun) goHistoryTab();
+      else startMixExamRun(root);
+    };
+
     const bcSetup = document.getElementById("mix-bc-setup");
     if (bcSetup) {
       bcSetup.addEventListener("click", (e) => {
         e.preventDefault();
-        stopMixTimer();
-        mx.phase = "setup";
-        renderMixExamView(root);
+        goBackSetup();
       });
     }
-
-    const goBackSetup = () => {
-      stopMixTimer();
-      mx.phase = "setup";
-      renderMixExamView(root);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    };
     const backBtn = document.getElementById("mix-back-setup-btn");
     if (backBtn) backBtn.addEventListener("click", goBackSetup);
     const backBtn2 = document.getElementById("mix-back-setup-btn2");
     if (backBtn2) backBtn2.addEventListener("click", goBackSetup);
 
-    // Quick jump via Question Navigator
     root.querySelectorAll(".mix-nav-btn[data-mix-jump]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const uid = btn.getAttribute("data-mix-jump");
@@ -1818,7 +2790,6 @@
     });
 
     if (!isSubmitted) {
-      // Auto-scroll toggle during exam
       const asBtn = document.getElementById("mix-autoscroll-btn");
       if (asBtn) {
         asBtn.addEventListener("click", () => {
@@ -1833,7 +2804,6 @@
         });
       }
 
-      // Bind blind option clicks (ZERO answer reveal, in-place zero flicker, smooth auto-scroll)
       root.querySelectorAll(".q-option-btn[data-mix-uid]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const uid = btn.getAttribute("data-mix-uid");
@@ -1858,7 +2828,6 @@
           const footProg = document.getElementById("mix-footer-progress");
           if (footProg) footProg.textContent = `Tiến độ bài thi: đã chọn ${ansCount} / ${mx.items.length} câu`;
 
-          // Smooth auto-scroll down to next question (or submit footer on final question)
           if (state.autoScroll && card) {
             if (window.__faQuizAutoScrollTimer) clearTimeout(window.__faQuizAutoScrollTimer);
             const nextCard =
@@ -1884,7 +2853,6 @@
         });
       });
 
-      // Bind Submit Confirmation flow
       const requestSubmitConfirm = () => {
         const curAns = Object.keys(mx.answers).length;
         const blankCnt = mx.items.length - curAns;
@@ -1898,21 +2866,20 @@
       if (subTop) subTop.addEventListener("click", requestSubmitConfirm);
       if (subBot) subBot.addEventListener("click", requestSubmitConfirm);
     } else {
-      // Review phase bindings
       const openMixScore = () => {
         const st = computeQuizStats(mx.items, mx.answers);
         openQuizResultModal(modeTitle, st, {
           isMock: true,
-          canNewMock: true,
+          canNewMock: !isRetryWeakRun,
           elapsedSec: mx.elapsedSec,
-          newMockLabel: "🔄 Trộn đề mới",
-          secondaryBtnLabel: "⚙️ Chọn lại bài",
+          newMockLabel: isLeakRun ? "🔥 Trộn đề Leak mới" : "🔄 Trộn đề mới",
+          secondaryBtnLabel: "📜 Xem Lịch sử làm bài",
           onReviewWrong: () => {
             mx.reviewFilter = "wrong";
             renderMixExamView(root);
           },
-          onNewMock: () => startMixExamRun(root),
-          onSecondary: goBackSetup
+          onNewMock: startFreshSameMode,
+          onSecondary: goHistoryTab
         });
       };
 
@@ -1921,10 +2888,15 @@
       if (reopen1) reopen1.addEventListener("click", openMixScore);
       if (reopen2) reopen2.addEventListener("click", openMixScore);
 
+      const histBtn1 = document.getElementById("mix-goto-history-btn");
+      const histBtn2 = document.getElementById("mix-history-top-btn");
+      if (histBtn1) histBtn1.addEventListener("click", goHistoryTab);
+      if (histBtn2) histBtn2.addEventListener("click", goHistoryTab);
+
       const new1 = document.getElementById("mix-reshuffle-new-btn");
       const new2 = document.getElementById("mix-new-top-btn");
-      if (new1) new1.addEventListener("click", () => startMixExamRun(root));
-      if (new2) new2.addEventListener("click", () => startMixExamRun(root));
+      if (new1) new1.addEventListener("click", startFreshSameMode);
+      if (new2) new2.addEventListener("click", startFreshSameMode);
 
       root.querySelectorAll(".chip-filter[data-mix-rfilter]").forEach((chip) => {
         chip.addEventListener("click", () => {
@@ -1933,7 +2905,6 @@
         });
       });
 
-      // Bind manual explanation toggle on right questions (repeatable toggle)
       function bindMixExpToggle(slotEl, uid) {
         const tBtn = slotEl.querySelector(".q-explain-toggle-btn[data-mix-toggle-exp]");
         if (!tBtn) return;
@@ -1968,6 +2939,11 @@
       showToast("Không có câu hỏi nào trong các bài đã chọn.");
       return;
     }
+    mx.examKind = "mix";
+    mx.examTitle =
+      mx.mode === "final"
+        ? `Kết thúc học phần — ${picked.length} câu (Độ khó: Khó & Chuyên sâu)`
+        : `Thi giữa học phần — ${picked.length} câu (Độ khó: Trung bình – Khá)`;
     mx.items = picked;
     mx.answers = {};
     mx.expandedExplain = {};
@@ -1976,12 +2952,38 @@
     mx.elapsedSec = 0;
     mx.phase = "taking";
     const clinCnt = picked.filter((x) => x.tag === "case" || x.tag === "clinical").length;
+    const theoryCnt = picked.length - clinCnt;
     const hardCnt = picked.filter((x) => x.diff === "hard").length;
     showToast(
       mx.mode === "final"
-        ? `Đã tạo đề Kết thúc HP (${picked.length} câu • ${clinCnt} lâm sàng, ${hardCnt} câu khó)!`
-        : `Đã tạo đề Giữa HP (${picked.length} câu • ${clinCnt} lâm sàng, mức trung bình)!`
+        ? `Đã tạo đề Cuối HP (${picked.length} câu: ${theoryCnt} lý thuyết hay, ${clinCnt} lâm sàng, ${hardCnt} khó)!`
+        : `Đã tạo đề Giữa HP (${picked.length} câu: ${theoryCnt} lý thuyết hay, ${clinCnt} lâm sàng)!`
     );
+    renderMixExamView(root);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function startLeakExamRun(root) {
+    const mx = state.mixExam;
+    ensureLeakTopicsInitialized();
+    const picked = buildLeakExamQuestions(mx.leakSelectedTopics, mx.leakCount, mx.recentLeakUids);
+    if (!picked.length) {
+      showToast("Chưa có câu hỏi Đề Leak nào trong các phân môn đã chọn.");
+      return;
+    }
+    mx.examKind = "leak";
+    mx.examTitle =
+      mx.leakCount === 0
+        ? `Đề Leak tổng hợp — Toàn bộ ${picked.length} câu`
+        : `Thi thử Đề Leak — ${picked.length} câu (${mx.leakSelectedTopics.size} phân môn)`;
+    mx.items = picked;
+    mx.answers = {};
+    mx.expandedExplain = {};
+    mx.reviewFilter = "all";
+    mx.startedAt = Date.now();
+    mx.elapsedSec = 0;
+    mx.phase = "taking";
+    showToast(`Bắt đầu Thi thử Đề Leak (${picked.length} câu, ẩn đáp án tới khi nộp)!`);
     renderMixExamView(root);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1993,31 +2995,93 @@
     mx.phase = "submitted";
     mx.reviewFilter = "all";
 
-    // Record wrong selections into persistent wrongBank so user can review them in "Làm lại quiz sai"
+    const lessonStatsMap = new Map();
+    const missedItems = [];
+
     mx.items.forEach((it) => {
       const picked = mx.answers[it.uid];
-      if (picked !== undefined && picked !== it.ans) {
+      const isBlank = picked === undefined;
+      const isRight = !isBlank && picked === it.ans;
+      const isWrong = !isBlank && picked !== it.ans;
+
+      if (isWrong) {
         recordWrongAnswer(it.uid, picked);
       }
+
+      const lid = it.lessonId || "other";
+      const lObj = getLessonById(lid);
+      const label = lObj ? `${lObj.code}: ${lObj.title}` : it.lessonCode || lid;
+      const code = lObj ? lObj.code : it.lessonCode || lid;
+      if (!lessonStatsMap.has(lid)) {
+        lessonStatsMap.set(lid, { lessonId: lid, code, label, total: 0, correct: 0, wrong: 0, blank: 0 });
+      }
+      const ls = lessonStatsMap.get(lid);
+      ls.total++;
+      if (isRight) ls.correct++;
+      else if (isBlank) ls.blank++;
+      else ls.wrong++;
+
+      if (!isRight) {
+        missedItems.push({
+          uid: it.uid,
+          lessonId: lid,
+          lessonCode: code,
+          q: it.q,
+          opts: it.opts,
+          ans: it.ans,
+          picked: isBlank ? undefined : picked,
+          isBlank,
+          exp: it.exp || "",
+          ref: it.ref || "",
+          quote: it.quote || "",
+          source: it.source || "",
+          tag: it.tag || "core",
+          diff: it.diff || "medium",
+          isLeak: Boolean(it.isLeak)
+        });
+      }
+    });
+
+    const st = computeQuizStats(mx.items, mx.answers);
+
+    // Persist attempt record into dedicated Mix Exam History
+    addMixHistoryRecord({
+      id: `mh_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      timestamp: Date.now(),
+      examKind: mx.examKind || "mix",
+      mode: mx.examKind === "leak" ? `leak_${mx.leakCount}` : mx.examKind === "retry_weak" ? "retry_weak" : mx.mode,
+      modeLabel: modeTitle,
+      total: st.total,
+      answered: st.answered,
+      correct: st.correct,
+      wrong: st.wrong,
+      blank: st.unanswered,
+      score10: Number(st.score10Total.toFixed(2)),
+      elapsedSec: mx.elapsedSec,
+      lessonStats: [...lessonStatsMap.values()],
+      missedItems
     });
 
     renderMixExamView(root);
     window.scrollTo({ top: 0, behavior: "smooth" });
 
-    const st = computeQuizStats(mx.items, mx.answers);
     openQuizResultModal(modeTitle, st, {
       isMock: true,
-      canNewMock: true,
+      canNewMock: mx.examKind !== "retry_weak",
       elapsedSec: mx.elapsedSec,
-      newMockLabel: "🔄 Trộn đề mới",
-      secondaryBtnLabel: "⚙️ Chọn lại bài",
+      newMockLabel: mx.examKind === "leak" ? "🔥 Trộn đề Leak mới" : "🔄 Trộn đề mới",
+      secondaryBtnLabel: "📜 Xem Lịch sử làm bài",
       onReviewWrong: () => {
         mx.reviewFilter = "wrong";
         renderMixExamView(root);
       },
-      onNewMock: () => startMixExamRun(root),
+      onNewMock: () => {
+        if (mx.examKind === "leak") startLeakExamRun(root);
+        else startMixExamRun(root);
+      },
       onSecondary: () => {
         mx.phase = "setup";
+        mx.subTab = "history";
         renderMixExamView(root);
       }
     });
