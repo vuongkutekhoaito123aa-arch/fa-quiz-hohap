@@ -176,7 +176,9 @@
       exp: item.exp || "",
       quote: item.quote || "",
       ref: item.ref || "",
-      refLid: item.refLid || lessonId
+      refLid: item.refLid || lessonId,
+      cs: typeof item.cs === "number" ? item.cs : 0,
+      tag: item.tag || "core"
     }));
   }
 
@@ -184,6 +186,14 @@
     const list = [];
     folder.lessonIds.forEach((lid) => {
       list.push(...getLessonQuiz(lid));
+    });
+    return list;
+  }
+
+  function getAllLessonQuiz() {
+    const list = [];
+    getSortedAllLessons().forEach((l) => {
+      list.push(...getLessonQuiz(l.id));
     });
     return list;
   }
@@ -212,7 +222,9 @@
       exp: item.exp || "",
       quote: item.quote || "",
       ref: item.ref || "",
-      refLid: item.refLid || "bai1"
+      refLid: item.refLid || "bai1",
+      cs: typeof item.cs === "number" ? item.cs : 0,
+      tag: item.tag || "core"
     }));
   }
 
@@ -220,8 +232,244 @@
     return getReviewSetQuiz(setId).filter((q) => Boolean(state.wrongBank[q.uid]));
   }
 
-  function getOrCreateQuizSession(scopeKey, baseQuestions, isRetry) {
+  // --------------------------------------------------------------------------
+  // Clinical & High-Yield Curated Random Exam Picker + 10-Point Grading Engine
+  // --------------------------------------------------------------------------
+  function buildCuratedClinicalExam(baseItems, targetCount, recentSet) {
+    const count = Math.min(Math.max(1, targetCount), baseItems.length);
+    if (!baseItems.length) return [];
+
+    const recent = recentSet instanceof Set ? recentSet : new Set();
+
+    // Effective priority score: clinical value + slight boost for missed items - penalty if just asked
+    const scoreItem = (it) => {
+      let s = typeof it.cs === "number" ? it.cs : 0;
+      if (it.tag === "case") s += 16;
+      else if (it.tag === "clinical") s += 10;
+      else if (it.tag === "mechanism") s += 4;
+      if (state.wrongBank[it.uid]) s += 6;
+      if (recent.has(it.uid)) s -= 32;
+      return s;
+    };
+
+    // Check if pool spans multiple lessons (Subfolder or Full Module) -> stratify across every lesson!
+    const byLesson = new Map();
+    baseItems.forEach((it) => {
+      const lid = it.lessonId || "single";
+      if (!byLesson.has(lid)) byLesson.set(lid, []);
+      byLesson.get(lid).push(it);
+    });
+
+    const picked = [];
+    const pickedUids = new Set();
+
+    if (byLesson.size > 1) {
+      // Sort each lesson's pool by clinical score with gentle random jitter so top clinical questions lead
+      const buckets = [];
+      byLesson.forEach((arr) => {
+        const ranked = arr
+          .map((it) => ({ it, eff: scoreItem(it) + Math.random() * 10 }))
+          .sort((a, b) => b.eff - a.eff)
+          .map((x) => x.it);
+        buckets.push({ list: ranked, cursor: 0 });
+      });
+      // Shuffle bucket traversal order so tie-break seats are fair across lessons
+      shuffleInPlace(buckets);
+
+      let safety = 0;
+      while (picked.length < count && safety < count * 5) {
+        let progressed = false;
+        for (let b = 0; b < buckets.length && picked.length < count; b++) {
+          const bk = buckets[b];
+          if (bk.cursor < bk.list.length) {
+            const candidate = bk.list[bk.cursor++];
+            if (!pickedUids.has(candidate.uid)) {
+              picked.push(candidate);
+              pickedUids.add(candidate.uid);
+              progressed = true;
+            }
+          }
+        }
+        if (!progressed) break;
+        safety++;
+      }
+    } else {
+      // Single lesson / single review set: weighted sampling from top clinical/high-yield tier
+      const ranked = baseItems
+        .map((it) => ({ it, eff: scoreItem(it) }))
+        .sort((a, b) => b.eff - a.eff);
+
+      // Focus candidate pool on the top high-yield slice (min 1.7x count so repeated runs stay fresh & clinical)
+      const sliceLen = Math.min(ranked.length, Math.max(Math.ceil(count * 1.75), count + 12));
+      const candidates = ranked.slice(0, sliceLen);
+
+      while (picked.length < count && candidates.length > 0) {
+        let totalW = 0;
+        const weights = candidates.map((c) => {
+          const w = Math.pow(Math.max(4, c.eff + 20), 1.85);
+          totalW += w;
+          return w;
+        });
+        let r = Math.random() * totalW;
+        let chosenIdx = 0;
+        for (let i = 0; i < weights.length; i++) {
+          r -= weights[i];
+          if (r <= 0) {
+            chosenIdx = i;
+            break;
+          }
+        }
+        const chosen = candidates.splice(chosenIdx, 1)[0].it;
+        if (!pickedUids.has(chosen.uid)) {
+          picked.push(chosen);
+          pickedUids.add(chosen.uid);
+        }
+      }
+    }
+
+    // Track recently asked UIDs for rotation; reset when most high-yield questions have been rotated
+    picked.forEach((it) => recent.add(it.uid));
+    if (recent.size >= Math.max(count * 2, Math.floor(baseItems.length * 0.65))) {
+      recent.clear();
+      picked.forEach((it) => recent.add(it.uid));
+    }
+
+    // Final random order for realistic exam flow
+    shuffleInPlace(picked);
+    return picked;
+  }
+
+  function getGradeInfo(score10) {
+    if (score10 >= 9.0) {
+      return {
+        label: "Xuất sắc (A+)",
+        emoji: "🏆",
+        cls: "grade-excellent",
+        color: "#059669",
+        note: "Làm chủ kiến thức lý thuyết và tư duy lâm sàng xuất sắc!"
+      };
+    }
+    if (score10 >= 8.0) {
+      return {
+        label: "Giỏi (A)",
+        emoji: "🌟",
+        cls: "grade-good",
+        color: "#16a34a",
+        note: "Nắm chắc trọng tâm lâm sàng, chỉ cần rà lại vài câu sai là đạt tối đa."
+      };
+    }
+    if (score10 >= 7.0) {
+      return {
+        label: "Khá (B)",
+        emoji: "👍",
+        cls: "grade-fair",
+        color: "#2563eb",
+        note: "Nền tảng khá vững! Hãy đọc trích dẫn sách ở các câu sai để bứt phá lên 8.5+."
+      };
+    }
+    if (score10 >= 5.5) {
+      return {
+        label: "Trung bình (C)",
+        emoji: "📘",
+        cls: "grade-avg",
+        color: "#d97706",
+        note: "Đạt mức cơ bản — nên vào ngay phần Làm lại quiz sai để củng cố kiến thức."
+      };
+    }
+    if (score10 >= 4.0) {
+      return {
+        label: "Trung bình yếu (D)",
+        emoji: "⚠️",
+        cls: "grade-weak",
+        color: "#ea580c",
+        note: "Cần ôn kỹ lại lý thuyết trọng tâm và thực hành thêm các câu lâm sàng."
+      };
+    }
+    return {
+      label: "Chưa đạt (F)",
+      emoji: "🚨",
+      cls: "grade-fail",
+      color: "#dc2626",
+      note: "Đừng nản! Hãy xem lại tóm tắt bài giảng kèm trích dẫn sách ở các câu sai rồi thử lại."
+    };
+  }
+
+  function computeQuizStats(pool, answers) {
+    const total = pool.length;
+    let answered = 0;
+    let correct = 0;
+    let wrong = 0;
+    let clinTotal = 0;
+    let clinCorrect = 0;
+    let caseTotal = 0;
+    let caseCorrect = 0;
+    const lessonMap = new Map();
+
+    pool.forEach((it) => {
+      const p = answers[it.uid];
+      const isAns = p !== undefined;
+      const isCor = isAns && p === it.ans;
+      if (isAns) {
+        answered++;
+        if (isCor) correct++;
+        else wrong++;
+      }
+      const isCase = it.tag === "case";
+      const isClin = isCase || it.tag === "clinical";
+      if (isCase) {
+        caseTotal++;
+        if (isCor) caseCorrect++;
+      }
+      if (isClin) {
+        clinTotal++;
+        if (isCor) clinCorrect++;
+      }
+      const lid = it.lessonId || "other";
+      const lObj = getLessonById(lid);
+      const lLabel = lObj ? `${lObj.code}: ${lObj.title}` : it.lessonCode || lid;
+      if (!lessonMap.has(lid)) {
+        lessonMap.set(lid, { id: lid, label: lLabel, total: 0, answered: 0, correct: 0 });
+      }
+      const rec = lessonMap.get(lid);
+      rec.total++;
+      if (isAns) {
+        rec.answered++;
+        if (isCor) rec.correct++;
+      }
+    });
+
+    const unanswered = total - answered;
+    const score10Total = total > 0 ? (correct / total) * 10 : 0;
+    const score10Answered = answered > 0 ? (correct / answered) * 10 : 0;
+    const accuracy = answered > 0 ? Math.round((correct / answered) * 100) : 0;
+    const byLesson = [...lessonMap.values()].sort((a, b) => {
+      const ra = a.total > 0 ? a.correct / a.total : 1;
+      const rb = b.total > 0 ? b.correct / b.total : 1;
+      return ra - rb;
+    });
+
+    return {
+      total,
+      answered,
+      correct,
+      wrong,
+      unanswered,
+      accuracy,
+      score10Total,
+      score10Answered,
+      clinTotal,
+      clinCorrect,
+      caseTotal,
+      caseCorrect,
+      byLesson
+    };
+  }
+
+  function getOrCreateQuizSession(scopeKey, baseQuestions, isRetry, defaultMockCount) {
     if (!state.quizSessions[scopeKey]) {
+      const initMockCount = defaultMockCount
+        ? Math.min(defaultMockCount, baseQuestions.length)
+        : Math.min(20, baseQuestions.length);
       state.quizSessions[scopeKey] = {
         items: baseQuestions.slice(),
         answers: {}, // uid -> selected option index
@@ -230,11 +478,18 @@
         revealAll: false,
         filterLesson: "all",
         onlyWrong: false,
-        mockMode: false,
+        mockMode: Boolean(defaultMockCount),
+        mockCount: initMockCount,
+        mockItems: defaultMockCount ? buildCuratedClinicalExam(baseQuestions, initMockCount, new Set()) : null,
+        recentMockUids: new Set(),
+        resultAutoShown: false,
         query: "",
         page: 1,
         perPage: 20
       };
+      if (defaultMockCount && state.quizSessions[scopeKey].mockItems) {
+        state.quizSessions[scopeKey].mockItems.forEach((it) => state.quizSessions[scopeKey].recentMockUids.add(it.uid));
+      }
     } else if (isRetry) {
       // In retry mode, merge any newly missed questions into the active retry session
       const existingSet = new Set(state.quizSessions[scopeKey].items.map((x) => x.uid));
@@ -638,40 +893,65 @@
         if (!q) return true;
         return st.title.toLowerCase().includes(q) || st.group.toLowerCase().includes(q);
       });
-      if (!matchedSets.length) {
+      const showClinicalFeatured =
+        !q || "đề thi thử lâm sàng tổng hợp hô hấp hay nhất".includes(q);
+      const featuredCardHtml = showClinicalFeatured
+        ? `
+          <div class="exam-group-block">
+            <h2 class="exam-group-heading">🩺 Đề chọn lọc câu hay &amp; có ý nghĩa lâm sàng nhất</h2>
+            <div class="exam-set-grid">
+              <article class="exam-set-card is-clinical-featured" data-exam-id="clinical-mix" tabindex="0" role="button">
+                <div class="exam-set-top">
+                  <span class="exam-group-pill">✨ ĐỀ LÂM SÀNG TỔNG HỢP</span>
+                  <span class="exam-count-pill">🩺 40 câu chọn lọc</span>
+                </div>
+                <h3 class="exam-set-title">Thi thử Lâm sàng Hô Hấp (40 câu hay nhất toàn Module)</h3>
+                <div class="exam-set-foot">
+                  <span>Chọn lọc cân bằng từ 15 bài • Thang điểm 10</span>
+                  <span class="exam-go-link">Bắt đầu ngay →</span>
+                </div>
+              </article>
+            </div>
+          </div>
+        `
+        : "";
+
+      if (!matchedSets.length && !showClinicalFeatured) {
         slot.innerHTML = `<div class="empty-state">Không tìm thấy đề ôn tập nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
       } else {
         const groups = ["Đề thi tổng hợp", "Ôn tập phân môn"];
-        slot.innerHTML = groups
-          .map((gName) => {
-            const gItems = matchedSets.filter((st) => st.group === gName);
-            if (!gItems.length) return "";
-            const cards = gItems
-              .map((st) => {
-                const wCnt = getWrongQuestionsForReviewSet(st.id).length;
-                return `
-                  <article class="exam-set-card" data-exam-id="${st.id}" tabindex="0" role="button">
-                    <div class="exam-set-top">
-                      <span class="exam-group-pill">${escapeHtml(st.group)}</span>
-                      <span class="exam-count-pill">📝 ${st.count} câu</span>
-                    </div>
-                    <h3 class="exam-set-title">${escapeHtml(st.title)}</h3>
-                    <div class="exam-set-foot">
-                      <span>Nguồn: faquiz-y-thai-binh</span>
-                      ${wCnt > 0 ? `<span class="exam-wrong-pill">🔁 ${wCnt} câu sai</span>` : `<span class="exam-go-link">Làm bài →</span>`}
-                    </div>
-                  </article>
-                `;
-              })
-              .join("");
-            return `
-              <div class="exam-group-block">
-                <h2 class="exam-group-heading">${gName === "Đề thi tổng hợp" ? "🏆" : "📚"} ${escapeHtml(gName)} (${gItems.length} đề)</h2>
-                <div class="exam-set-grid">${cards}</div>
-              </div>
-            `;
-          })
-          .join("");
+        slot.innerHTML =
+          featuredCardHtml +
+          groups
+            .map((gName) => {
+              const gItems = matchedSets.filter((st) => st.group === gName);
+              if (!gItems.length) return "";
+              const cards = gItems
+                .map((st) => {
+                  const wCnt = getWrongQuestionsForReviewSet(st.id).length;
+                  return `
+                    <article class="exam-set-card" data-exam-id="${st.id}" tabindex="0" role="button">
+                      <div class="exam-set-top">
+                        <span class="exam-group-pill">${escapeHtml(st.group)}</span>
+                        <span class="exam-count-pill">📝 ${st.count} câu</span>
+                      </div>
+                      <h3 class="exam-set-title">${escapeHtml(st.title)}</h3>
+                      <div class="exam-set-foot">
+                        <span>Nguồn: faquiz-y-thai-binh</span>
+                        ${wCnt > 0 ? `<span class="exam-wrong-pill">🔁 ${wCnt} câu sai</span>` : `<span class="exam-go-link">Làm bài →</span>`}
+                      </div>
+                    </article>
+                  `;
+                })
+                .join("");
+              return `
+                <div class="exam-group-block">
+                  <h2 class="exam-group-heading">${gName === "Đề thi tổng hợp" ? "🏆" : "📚"} ${escapeHtml(gName)} (${gItems.length} đề)</h2>
+                  <div class="exam-set-grid">${cards}</div>
+                </div>
+              `;
+            })
+            .join("");
 
         slot.querySelectorAll(".exam-set-card").forEach((card) => {
           const go = () => navigate(`#exam/${card.getAttribute("data-exam-id")}`);
@@ -786,6 +1066,71 @@
   }
 
   function renderExamSet(root, setId, subTab) {
+    if (setId === "clinical-mix") {
+      const allQs = getAllLessonQuiz();
+      const wrongAll = getWrongQuestionsAll();
+      root.innerHTML = `
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="#home">Trang chủ</a>
+          <span class="breadcrumb-sep">/</span>
+          <a href="#hohap">Hô Hấp</a>
+          <span class="breadcrumb-sep">/</span>
+          <a href="#hohap/exams">Đề ôn tập</a>
+          <span class="breadcrumb-sep">/</span>
+          <span class="breadcrumb-current">Đề Lâm sàng tổng hợp</span>
+        </nav>
+
+        <section class="module-hero" style="background: linear-gradient(135deg, #4f46e5 0%, #6d28d9 52%, #0f766e 100%);">
+          <div class="module-hero-left">
+            <div class="module-hero-icon" aria-hidden="true">${ICONS.lungs}</div>
+            <div>
+              <span class="module-eyebrow">ĐỀ CHỌN LỌC LÂM SÀNG • TOÀN MODULE HÔ HẤP</span>
+              <h1>Thi thử Lâm sàng Tổng hợp (40 câu hay nhất)</h1>
+              <p>Tự động tuyển chọn cân bằng từ tất cả 15 bài học những ca lâm sàng, đọc khí máu, phim X-quang/CT, xử trí thuốc và cơ chế trọng tâm nhất. Chấm điểm ngay trên thang 10 khi làm xong.</p>
+            </div>
+          </div>
+          <div class="module-hero-stats">
+            <div class="stat-chip">
+              <strong>40</strong>
+              <span>Câu chọn lọc</span>
+            </div>
+            <div class="stat-chip">
+              <strong>15</strong>
+              <span>Bài bao phủ</span>
+            </div>
+            <div class="stat-chip">
+              <strong id="exam-hero-wrong">${wrongAll.length}</strong>
+              <span>Câu sai toàn môn</span>
+            </div>
+          </div>
+        </section>
+
+        <div class="hohap-toolbar">
+          <div class="segmented-control">
+            <button type="button" class="seg-btn active">🩺 Đề lâm sàng tổng hợp</button>
+          </div>
+          <a href="#hohap/exams" class="action-btn">← Danh sách đề ôn tập</a>
+        </div>
+
+        <div id="exam-body-slot"></div>
+      `;
+
+      const slot = document.getElementById("exam-body-slot");
+      renderQuizWorkspace(slot, {
+        scopeKey: "exam:clinical-mix",
+        title: "Thi thử Lâm sàng Tổng hợp Hô Hấp",
+        questions: allQs,
+        lessonFilters: null,
+        isRetry: false,
+        defaultMockCount: 40,
+        onWrongBankChange: () => {
+          const heroW = document.getElementById("exam-hero-wrong");
+          if (heroW) heroW.textContent = String(getWrongCountAll());
+        }
+      });
+      return;
+    }
+
     const st = getReviewSetById(setId);
     if (!st) {
       navigate("#hohap/exams");
@@ -796,28 +1141,31 @@
     const isRetryTab = subTab === "retry";
 
     root.innerHTML = `
-      <nav class="breadcrumbs" aria-label="Đường dẫn">
+      <nav class="breadcrumb" aria-label="Breadcrumb">
         <a href="#home">Trang chủ</a>
-        <span class="sep">›</span>
+        <span class="breadcrumb-sep">/</span>
         <a href="#hohap">Hô Hấp</a>
-        <span class="sep">›</span>
+        <span class="breadcrumb-sep">/</span>
         <a href="#hohap/exams">Đề ôn tập</a>
-        <span class="sep">›</span>
-        <span class="current">${escapeHtml(st.title)}</span>
+        <span class="breadcrumb-sep">/</span>
+        <span class="breadcrumb-current">${escapeHtml(st.title)}</span>
       </nav>
 
-      <section class="module-hero">
-        <div>
-          <div class="module-hero-eyebrow">${escapeHtml(st.group)} • FAQUIZ Y DƯỢC THÁI BÌNH</div>
-          <h1 class="module-hero-title">${escapeHtml(st.title)}</h1>
-          <p class="module-hero-desc">Trắc nghiệm đầy đủ ${questions.length} câu, tự động khóa đáp án sau khi chọn, tự cuộn xuống câu tiếp theo và lưu lại các câu sai để ôn lại.</p>
+      <section class="module-hero" style="background: linear-gradient(135deg, #4338ca 0%, #273253 100%);">
+        <div class="module-hero-left">
+          <div class="module-hero-icon" aria-hidden="true">${ICONS.lungs}</div>
+          <div>
+            <span class="module-eyebrow">${escapeHtml(st.group)} • Y DƯỢC THÁI BÌNH</span>
+            <h1>${escapeHtml(st.title)}</h1>
+            <p>Đầy đủ ${questions.length} câu hỏi, hỗ trợ tạo đề ngẫu nhiên ưu tiên câu hay &amp; lâm sàng, khóa đáp án chống sửa, tự cuộn xuống câu tiếp theo và chấm điểm thang 10 khi làm xong.</p>
+          </div>
         </div>
-        <div class="hero-stats">
-          <div class="stat-box">
+        <div class="module-hero-stats">
+          <div class="stat-chip">
             <strong>${questions.length}</strong>
             <span>Câu hỏi</span>
           </div>
-          <div class="stat-box is-wrong">
+          <div class="stat-chip">
             <strong id="exam-hero-wrong">${wrongList.length}</strong>
             <span>Câu sai</span>
           </div>
@@ -862,6 +1210,7 @@
     } else {
       renderQuizWorkspace(slot, {
         scopeKey: `exam:${setId}`,
+        title: st.title,
         questions,
         lessonFilters: [],
         isRetry: false,
@@ -1458,18 +1807,26 @@
   // Interactive Trắc nghiệm Engine (with Explanations & Textbook Citations)
   // --------------------------------------------------------------------------
   function renderQuizWorkspace(container, config) {
-    const { scopeKey, questions, lessonFilters, isRetry, onWrongBankChange } = config;
+    const { scopeKey, title, questions, lessonFilters, isRetry, onWrongBankChange, defaultMockCount } = config;
+    const workspaceTitle = title || "Bài trắc nghiệm";
 
     if (!questions.length) {
       container.innerHTML = `<div class="empty-state">Chưa có câu hỏi trắc nghiệm nào cho mục này.</div>`;
       return;
     }
 
-    const session = getOrCreateQuizSession(scopeKey, questions, isRetry);
+    const session = getOrCreateQuizSession(scopeKey, questions, isRetry, defaultMockCount);
+
+    // Ensure mockItems is populated whenever mockMode is active
+    if (session.mockMode && (!session.mockItems || !session.mockItems.length)) {
+      session.mockItems = buildCuratedClinicalExam(session.items, session.mockCount || 20, session.recentMockUids);
+    }
+
+    const activePool = session.mockMode && session.mockItems ? session.mockItems : session.items;
 
     const qLower = session.query.trim().toLowerCase();
-    let visible = session.items.filter((item) => {
-      if (session.filterLesson !== "all" && item.lessonId !== session.filterLesson) return false;
+    const visible = activePool.filter((item) => {
+      if (!session.mockMode && session.filterLesson !== "all" && item.lessonId !== session.filterLesson) return false;
       if (session.onlyWrong) {
         const picked = session.answers[item.uid];
         if (picked === undefined || picked === item.ans) return false;
@@ -1481,23 +1838,13 @@
       return true;
     });
 
-    if (session.mockMode) {
-      visible = visible.slice(0, 20);
-    }
-
-    let answeredCount = 0;
-    let correctCount = 0;
-    let wrongCount = 0;
-    const poolForStats = session.mockMode ? visible : session.items;
-    poolForStats.forEach((item) => {
-      const picked = session.answers[item.uid];
-      if (picked !== undefined) {
-        answeredCount++;
-        if (picked === item.ans) correctCount++;
-        else wrongCount++;
-      }
-    });
-    const accuracy = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+    const poolForStats = activePool;
+    const initStats = computeQuizStats(poolForStats, session.answers);
+    const answeredCount = initStats.answered;
+    const correctCount = initStats.correct;
+    const wrongCount = initStats.wrong;
+    const accuracy = initStats.accuracy;
+    const liveScore10 = answeredCount > 0 ? initStats.score10Answered.toFixed(2) : "0.00";
 
     const totalPages = Math.max(1, Math.ceil(visible.length / session.perPage));
     if (session.page > totalPages) session.page = totalPages;
@@ -1506,11 +1853,11 @@
 
     const letters = ["A", "B", "C", "D", "E"];
 
-    const filterChipsHtml = lessonFilters && lessonFilters.length > 0
+    const filterChipsHtml = !session.mockMode && lessonFilters && lessonFilters.length > 0
       ? `
         <div class="quiz-subfilters">
           <button type="button" class="chip-filter ${session.filterLesson === "all" && !session.onlyWrong ? "active" : ""}" data-qfilter="all">
-            Tất cả (${session.items.length})
+            Tất cả (${poolForStats.length})
           </button>
           ${lessonFilters
             .map(
@@ -1529,13 +1876,71 @@
       : `
         <div class="quiz-subfilters">
           <button type="button" class="chip-filter ${!session.onlyWrong ? "active" : ""}" data-qwrong="0">
-            Tất cả (${session.items.length})
+            Tất cả (${poolForStats.length})
           </button>
           <button type="button" class="chip-filter ${session.onlyWrong ? "active" : ""}" data-qwrong="1">
             ❌ Sai lượt này (${wrongCount})
           </button>
         </div>
       `;
+
+    // Build curated clinical mock banner when mockMode is active
+    let mockBannerHtml = "";
+    if (session.mockMode) {
+      const sizeOptions = [10, 20, 30, 40].filter((n) => n < session.items.length);
+      if (!sizeOptions.includes(session.mockCount) && session.mockCount <= session.items.length) {
+        sizeOptions.push(session.mockCount);
+        sizeOptions.sort((a, b) => a - b);
+      }
+      const clinInMock = poolForStats.filter((x) => x.tag === "case" || x.tag === "clinical").length;
+      const mechInMock = poolForStats.filter((x) => x.tag === "mechanism").length;
+      const sizePills = sizeOptions.length > 1
+        ? `<div class="mock-size-group" title="Chọn số lượng câu cho đề ngẫu nhiên">
+            ${sizeOptions
+              .map(
+                (sz) => `<button type="button" class="mock-size-pill ${session.mockCount === sz ? "active" : ""}" data-mock-size="${sz}">${sz} câu</button>`
+              )
+              .join("")}
+          </div>`
+        : "";
+
+      mockBannerHtml = `
+        <div class="clinical-mock-banner">
+          <div class="clinical-mock-info">
+            <strong>🩺 Đề ngẫu nhiên chọn lọc — ${poolForStats.length} câu Hay &amp; có ý nghĩa Lâm sàng nhất</strong>
+            <span>Gồm <strong>${clinInMock} câu ca bệnh / ứng dụng lâm sàng</strong>${mechInMock > 0 ? ` và <strong>${mechInMock} câu cơ chế trọng tâm</strong>` : ""} được tuyển chọn &amp; trộn ngẫu nhiên từ mục này.</span>
+          </div>
+          <div class="clinical-mock-actions">
+            ${sizePills}
+            <button type="button" class="action-btn is-primary" id="q-new-mock-btn">🔄 Đổi bộ câu hay khác</button>
+            ${!defaultMockCount ? `<button type="button" class="action-btn" id="q-exit-mock-btn">✕ Xem toàn bộ (${session.items.length})</button>` : ""}
+          </div>
+        </div>
+      `;
+    }
+
+    function buildInlineFinishBannerHtml(st) {
+      if (st.total === 0 || st.answered < st.total) return "";
+      const g = getGradeInfo(st.score10Total);
+      return `
+        <div class="quiz-finish-banner">
+          <div class="quiz-finish-banner-left">
+            <div class="quiz-finish-mini-score" style="background:${g.color};">
+              <strong>${st.score10Total.toFixed(2)}</strong>
+              <span>/ 10 điểm</span>
+            </div>
+            <div class="quiz-finish-banner-text">
+              <h4>${g.emoji} Hoàn thành bài làm — Xếp loại: ${g.label}</h4>
+              <p>Đúng <strong>${st.correct}/${st.total}</strong> câu (${st.accuracy}%)${st.clinTotal > 0 ? ` • Câu lâm sàng: <strong>${st.clinCorrect}/${st.clinTotal}</strong>` : ""}.</p>
+            </div>
+          </div>
+          <div class="quiz-finish-banner-actions">
+            <button type="button" class="action-btn is-primary" data-open-scoreboard="1">📊 Mở bảng thống kê chi tiết</button>
+            ${st.wrong > 0 ? `<button type="button" class="action-btn" data-filter-wrong-now="1">❌ Xem ${st.wrong} câu sai</button>` : ""}
+          </div>
+        </div>
+      `;
+    }
 
     const questionsHtml = pageItems.length
       ? pageItems
@@ -1548,6 +1953,13 @@
             const cardCls = isAnswered ? (isCorrect ? "is-correct" : "is-wrong") : "";
             const wrongInfo = state.wrongBank[item.uid];
             const showExplain = isWrong || Boolean(session.expandedExplain[item.uid]);
+
+            const clinBadgeHtml =
+              item.tag === "case"
+                ? `<span class="q-clin-badge is-case" title="Câu tình huống / ca bệnh lâm sàng trọng tâm">🩺 Ca lâm sàng</span>`
+                : item.tag === "clinical"
+                  ? `<span class="q-clin-badge is-clinical" title="Câu hỏi có ý nghĩa ứng dụng lâm sàng cao">⭐ Lâm sàng</span>`
+                  : "";
 
             const optsHtml = item.opts
               .map((optText, oi) => {
@@ -1596,7 +2008,8 @@
                 <div class="q-card-head">
                   <div class="q-card-badges" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span class="q-number-badge">Câu ${globalNum}</span>
-                    ${lessonFilters ? `<span class="q-source-tag" style="color:var(--brand-purple); font-weight:700;">${escapeHtml(item.lessonCode)}</span>` : ""}
+                    ${clinBadgeHtml}
+                    ${lessonFilters || defaultMockCount ? `<span class="q-source-tag" style="color:var(--brand-purple); font-weight:700;">${escapeHtml(item.lessonCode)}</span>` : ""}
                     ${
                       wrongInfo
                         ? `<span class="retry-pill-badge" data-status-badge="${item.uid}">⚠️ Đã sai ${wrongInfo.count} lần</span>`
@@ -1627,35 +2040,46 @@
       `
         : "";
 
+    const mockBtnLabel = session.mockMode
+      ? `✓ Đề hay & lâm sàng (${poolForStats.length} câu)`
+      : `🩺 Tạo đề ngẫu nhiên hay (${Math.min(session.mockCount || 20, session.items.length)} câu)`;
+
     container.innerHTML = `
       <div class="quiz-workspace">
         <div class="quiz-stats-bar">
           <div class="quiz-metrics" id="q-metrics-bar">
-            <span class="metric-pill accent">📝 ${session.mockMode ? "Thi thử 20 câu" : `Tổng ${poolForStats.length} câu`}</span>
+            <span class="metric-pill accent">📝 ${session.mockMode ? `Đề lâm sàng ${poolForStats.length} câu` : `Tổng ${poolForStats.length} câu`}</span>
             <span class="metric-pill" data-metric="answered">Đã làm: ${answeredCount}/${poolForStats.length}</span>
             <span class="metric-pill good" data-metric="correct">✓ Đúng: ${correctCount}</span>
             <span class="metric-pill bad" data-metric="wrong">✕ Sai: ${wrongCount}</span>
+            <span class="metric-pill score10" data-metric="score10" style="${answeredCount > 0 ? "" : "display:none;"}">🏆 ${liveScore10}/10</span>
             <span class="metric-pill accent" data-metric="acc" style="${answeredCount > 0 ? "" : "display:none;"}">🎯 ${accuracy}%</span>
           </div>
 
           <div class="quiz-controls">
-            <button type="button" class="action-btn" id="q-shuffle-btn">🔀 Trộn đề</button>
             ${
-              !isRetry
-                ? `<button type="button" class="action-btn ${session.mockMode ? "is-primary" : ""}" id="q-mock-btn">
-                    ${session.mockMode ? "✓ Đang thi thử 20 câu" : "🎯 Thi thử 20 câu"}
+              !isRetry && !defaultMockCount
+                ? `<button type="button" class="action-btn ${session.mockMode ? "is-primary" : ""}" id="q-mock-btn" title="Chọn lọc và trộn ngẫu nhiên các câu hay &amp; có ý nghĩa lâm sàng nhất">
+                    ${mockBtnLabel}
                   </button>`
                 : ""
             }
+            <button type="button" class="action-btn" id="q-shuffle-btn">🔀 Trộn thứ tự</button>
+            <button type="button" class="action-btn ${answeredCount > 0 ? "is-primary" : ""}" id="q-score-btn" ${answeredCount === 0 ? "disabled" : ""} title="Xem bảng thống kê kết quả trên thang điểm 10">
+              📊 Bảng điểm (/10)
+            </button>
             <button type="button" class="action-btn ${session.revealAll ? "is-primary" : ""}" id="q-reveal-btn">
               ${session.revealAll ? "🙈 Ẩn đáp án" : "👁️ Hiện đáp án"}
             </button>
             <button type="button" class="action-btn ${state.autoScroll ? "is-primary" : ""}" id="q-autoscroll-btn" title="Tự động cuộn xuống câu tiếp theo sau khi chọn đáp án">
               ${state.autoScroll ? "⬇ Tự cuộn: Bật" : "⬇ Tự cuộn: Tắt"}
             </button>
-            <button type="button" class="action-btn" id="q-reset-btn">↺ Làm lại lượt này</button>
+            <button type="button" class="action-btn" id="q-reset-btn">↺ Làm lại</button>
           </div>
         </div>
+
+        ${mockBannerHtml}
+        <div id="q-finish-banner-slot">${buildInlineFinishBannerHtml(initStats)}</div>
 
         <div class="quiz-filter-row">
           ${filterChipsHtml}
@@ -1678,38 +2102,100 @@
       </div>
     `;
 
-    // Helper to update metrics bar + wrong chip counter in-place (zero flicker)
-    function updateStatsInPlace() {
-      let aCnt = 0;
-      let cCnt = 0;
-      let wCnt = 0;
-      poolForStats.forEach((it) => {
-        const p = session.answers[it.uid];
-        if (p !== undefined) {
-          aCnt++;
-          if (p === it.ans) cCnt++;
-          else wCnt++;
+    function triggerStartFreshMock(newCount) {
+      const sz = Math.min(newCount || session.mockCount || 20, session.items.length);
+      session.mockMode = true;
+      session.mockCount = sz;
+      session.mockItems = buildCuratedClinicalExam(session.items, sz, session.recentMockUids);
+      session.answers = {};
+      session.expandedExplain = {};
+      session.revealAll = false;
+      session.onlyWrong = false;
+      session.resultAutoShown = false;
+      session.page = 1;
+      const clinCnt = session.mockItems.filter((x) => x.tag === "case" || x.tag === "clinical").length;
+      showToast(`Đã tạo đề ngẫu nhiên ${sz} câu chọn lọc (${clinCnt} câu hay & lâm sàng)!`);
+      renderQuizWorkspace(container, config);
+    }
+
+    function openScoreboardForCurrentRun() {
+      const st = computeQuizStats(poolForStats, session.answers);
+      openQuizResultModal(workspaceTitle, st, {
+        isMock: session.mockMode,
+        canNewMock: !isRetry,
+        onReviewWrong: () => {
+          session.onlyWrong = true;
+          session.page = 1;
+          renderQuizWorkspace(container, config);
+        },
+        onNewMock: () => triggerStartFreshMock(session.mockCount || 20),
+        onReset: () => {
+          session.answers = {};
+          session.expandedExplain = {};
+          session.onlyWrong = false;
+          session.revealAll = false;
+          session.resultAutoShown = false;
+          session.page = 1;
+          renderQuizWorkspace(container, config);
         }
       });
-      const acc = aCnt > 0 ? Math.round((cCnt / aCnt) * 100) : 0;
+    }
+
+    function bindFinishBannerButtons() {
+      const slotB = container.querySelector("#q-finish-banner-slot");
+      if (!slotB) return;
+      const openBtn = slotB.querySelector('[data-open-scoreboard="1"]');
+      if (openBtn) openBtn.addEventListener("click", openScoreboardForCurrentRun);
+      const wrongBtn = slotB.querySelector('[data-filter-wrong-now="1"]');
+      if (wrongBtn) {
+        wrongBtn.addEventListener("click", () => {
+          session.onlyWrong = true;
+          session.page = 1;
+          renderQuizWorkspace(container, config);
+        });
+      }
+    }
+    bindFinishBannerButtons();
+
+    // Helper to update metrics bar + score10 + wrong chip counter in-place (zero flicker)
+    function updateStatsInPlace() {
+      const st = computeQuizStats(poolForStats, session.answers);
       const mBar = container.querySelector("#q-metrics-bar");
       if (mBar) {
         const elA = mBar.querySelector('[data-metric="answered"]');
         const elC = mBar.querySelector('[data-metric="correct"]');
         const elW = mBar.querySelector('[data-metric="wrong"]');
+        const elS10 = mBar.querySelector('[data-metric="score10"]');
         const elAcc = mBar.querySelector('[data-metric="acc"]');
-        if (elA) elA.textContent = `Đã làm: ${aCnt}/${poolForStats.length}`;
-        if (elC) elC.textContent = `✓ Đúng: ${cCnt}`;
-        if (elW) elW.textContent = `✕ Sai: ${wCnt}`;
+        if (elA) elA.textContent = `Đã làm: ${st.answered}/${st.total}`;
+        if (elC) elC.textContent = `✓ Đúng: ${st.correct}`;
+        if (elW) elW.textContent = `✕ Sai: ${st.wrong}`;
+        if (elS10) {
+          elS10.textContent = `🏆 ${st.score10Answered.toFixed(2)}/10`;
+          elS10.style.display = st.answered > 0 ? "" : "none";
+        }
         if (elAcc) {
-          elAcc.textContent = `🎯 ${acc}%`;
-          elAcc.style.display = aCnt > 0 ? "" : "none";
+          elAcc.textContent = `🎯 ${st.accuracy}%`;
+          elAcc.style.display = st.answered > 0 ? "" : "none";
         }
       }
       const wrongChip = container.querySelector('.chip-filter[data-qwrong="1"]');
       if (wrongChip) {
-        wrongChip.textContent = `❌ Sai lượt này (${wCnt})`;
+        wrongChip.textContent = `❌ Sai lượt này (${st.wrong})`;
       }
+      const scoreBtn = container.querySelector("#q-score-btn");
+      if (scoreBtn && st.answered > 0) {
+        scoreBtn.disabled = false;
+        scoreBtn.classList.add("is-primary");
+      }
+      if (st.total > 0 && st.answered >= st.total) {
+        const finishSlot = container.querySelector("#q-finish-banner-slot");
+        if (finishSlot) {
+          finishSlot.innerHTML = buildInlineFinishBannerHtml(st);
+          bindFinishBannerButtons();
+        }
+      }
+      return st;
     }
 
     function bindExplainToggleInSlot(slotEl, item) {
@@ -1744,7 +2230,7 @@
         if (session.answers[uid] !== undefined) return;
 
         const optIdx = parseInt(btn.getAttribute("data-opt"), 10);
-        const item = session.items.find((x) => x.uid === uid);
+        const item = activePool.find((x) => x.uid === uid) || session.items.find((x) => x.uid === uid);
         if (!item) return;
 
         session.answers[uid] = optIdx;
@@ -1819,8 +2305,20 @@
           }
         }
 
-        updateStatsInPlace();
+        const latestStats = updateStatsInPlace();
         if (onWrongBankChange) onWrongBankChange();
+
+        // Auto-open 10-point Scoreboard modal when the user finishes the final question!
+        if (latestStats.total > 0 && latestStats.answered >= latestStats.total && !session.resultAutoShown) {
+          session.resultAutoShown = true;
+          if (window.__faQuizAutoScrollTimer) {
+            clearTimeout(window.__faQuizAutoScrollTimer);
+          }
+          setTimeout(() => {
+            openScoreboardForCurrentRun();
+          }, isWrong ? 850 : 420);
+          return;
+        }
 
         // Smooth auto-scroll down to the next question (keeping wrong explanation visible)
         if (state.autoScroll && card) {
@@ -1831,7 +2329,7 @@
             card.nextElementSibling && card.nextElementSibling.classList.contains("q-card")
               ? card.nextElementSibling
               : null;
-          const paginationEl = container.querySelector(".quiz-pagination");
+          const paginationEl = container.querySelector(".q-pagination");
           const explainEl = isWrong ? card.querySelector(`[data-explain-slot="${uid}"]`) : null;
 
           window.__faQuizAutoScrollTimer = setTimeout(() => {
@@ -1862,33 +2360,67 @@
     // Bind manual explanation toggles on already-rendered cards
     container.querySelectorAll(".q-explain-slot").forEach((slotEl) => {
       const uid = slotEl.getAttribute("data-explain-slot");
-      const item = session.items.find((x) => x.uid === uid);
+      const item = activePool.find((x) => x.uid === uid) || session.items.find((x) => x.uid === uid);
       if (item) bindExplainToggleInSlot(slotEl, item);
     });
 
     // Bind controls
     document.getElementById("q-shuffle-btn").addEventListener("click", () => {
-      shuffleInPlace(session.items);
+      if (session.mockMode && session.mockItems) {
+        shuffleInPlace(session.mockItems);
+      } else {
+        shuffleInPlace(session.items);
+      }
       session.page = 1;
       showToast("Đã trộn ngẫu nhiên thứ tự câu hỏi!");
       renderQuizWorkspace(container, config);
     });
 
+    const scoreBtn = document.getElementById("q-score-btn");
+    if (scoreBtn) {
+      scoreBtn.addEventListener("click", () => {
+        if (!scoreBtn.disabled) openScoreboardForCurrentRun();
+      });
+    }
+
     const mockBtn = document.getElementById("q-mock-btn");
     if (mockBtn) {
       mockBtn.addEventListener("click", () => {
-        session.mockMode = !session.mockMode;
-        session.page = 1;
         if (session.mockMode) {
-          shuffleInPlace(session.items);
-          session.answers = {};
-          session.revealAll = false;
+          session.mockMode = false;
+          session.resultAutoShown = false;
           session.onlyWrong = false;
-          showToast("Đã tạo đề thi thử ngẫu nhiên 20 câu!");
+          session.page = 1;
+          showToast(`Đã trở về toàn bộ ${session.items.length} câu của mục này.`);
+          renderQuizWorkspace(container, config);
+        } else {
+          triggerStartFreshMock(session.mockCount || 20);
         }
+      });
+    }
+
+    const newMockBtn = document.getElementById("q-new-mock-btn");
+    if (newMockBtn) {
+      newMockBtn.addEventListener("click", () => triggerStartFreshMock(session.mockCount || 20));
+    }
+
+    const exitMockBtn = document.getElementById("q-exit-mock-btn");
+    if (exitMockBtn) {
+      exitMockBtn.addEventListener("click", () => {
+        session.mockMode = false;
+        session.resultAutoShown = false;
+        session.onlyWrong = false;
+        session.page = 1;
         renderQuizWorkspace(container, config);
       });
     }
+
+    container.querySelectorAll(".mock-size-pill[data-mock-size]").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        const sz = parseInt(pill.getAttribute("data-mock-size"), 10);
+        if (sz > 0) triggerStartFreshMock(sz);
+      });
+    });
 
     document.getElementById("q-reveal-btn").addEventListener("click", () => {
       session.revealAll = !session.revealAll;
@@ -1915,6 +2447,7 @@
       session.expandedExplain = {};
       session.onlyWrong = false;
       session.revealAll = false;
+      session.resultAutoShown = false;
       session.page = 1;
       showToast("Đã đặt lại lượt làm bài này.");
       renderQuizWorkspace(container, config);
@@ -2149,6 +2682,148 @@
   }
 
   // --------------------------------------------------------------------------
+  // Quiz Result Scoreboard Modal (10-Point Scale)
+  // --------------------------------------------------------------------------
+  const quizResultModal = document.getElementById("quiz-result-modal");
+  const quizResultEyebrow = document.getElementById("quiz-result-eyebrow");
+  const quizResultTitle = document.getElementById("quiz-result-modal-title");
+  const quizResultBody = document.getElementById("quiz-result-modal-body");
+
+  function closeQuizResultModal() {
+    if (quizResultModal) quizResultModal.classList.add("hidden");
+  }
+
+  function openQuizResultModal(title, stats, actions) {
+    if (!quizResultModal || !quizResultBody) return;
+    const isComplete = stats.answered >= stats.total && stats.total > 0;
+    const mainScore = isComplete ? stats.score10Total : stats.score10Answered;
+    const grade = getGradeInfo(mainScore);
+    const pctFill = Math.max(0, Math.min(100, (mainScore / 10) * 100));
+
+    quizResultEyebrow.textContent = isComplete
+      ? "HOÀN THÀNH BÀI LÀM • THANG ĐIỂM 10"
+      : `CHẤM ĐIỂM TẠM THỜI (${stats.answered}/${stats.total} CÂU ĐÃ LÀM) • THANG ĐIỂM 10`;
+    quizResultTitle.textContent = title;
+
+    const subScoreHtml = !isComplete
+      ? `<div class="result-subscore-note">
+           Điểm trên tính theo <strong>${stats.answered} câu đã trả lời</strong> (còn ${stats.unanswered} câu chưa làm; nếu quy đổi trên toàn bộ ${stats.total} câu của mục: <strong>${stats.score10Total.toFixed(2)} / 10</strong>).
+         </div>`
+      : "";
+
+    const breakdownHtml =
+      stats.byLesson && stats.byLesson.length > 1
+        ? `
+          <div class="result-breakdown-box">
+            <div class="result-breakdown-title">📊 Phân tích chi tiết theo bài học (${stats.byLesson.length} bài)</div>
+            <div class="result-breakdown-list">
+              ${stats.byLesson
+                .map((b) => {
+                  const s10 = b.total > 0 ? ((b.correct / b.total) * 10).toFixed(1) : "0.0";
+                  const pct = b.total > 0 ? Math.round((b.correct / b.total) * 100) : 0;
+                  const barColor = pct >= 80 ? "#16a34a" : pct >= 55 ? "#2563eb" : "#ef4444";
+                  return `
+                    <div class="result-bd-row">
+                      <div class="result-bd-head">
+                        <strong>${escapeHtml(b.label)}</strong>
+                        <span>${b.correct}/${b.total} (${s10}đ)</span>
+                      </div>
+                      <div class="result-bd-bar">
+                        <div class="result-bd-fill" style="width:${pct}%; background:${barColor};"></div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+        : "";
+
+    quizResultBody.innerHTML = `
+      <div class="result-hero-box">
+        <div class="score-ring" style="background: conic-gradient(${grade.color} ${pctFill}%, #e2e8f0 ${pctFill}% 100%);">
+          <div class="score-ring-inner">
+            <span class="score-ring-val" style="color:${grade.color};">${mainScore.toFixed(2)}</span>
+            <span class="score-ring-max">trên 10 điểm</span>
+          </div>
+        </div>
+        <div class="result-grade-col">
+          <span class="result-grade-badge ${grade.cls}">${grade.emoji} Xếp loại: ${grade.label}</span>
+          <p class="result-grade-note">${grade.note}</p>
+          ${subScoreHtml}
+        </div>
+      </div>
+
+      <div class="result-kpi-grid">
+        <div class="result-kpi-card is-good">
+          <strong>${stats.correct}/${stats.total}</strong>
+          <span>✓ Câu đúng</span>
+        </div>
+        <div class="result-kpi-card is-bad">
+          <strong>${stats.wrong}</strong>
+          <span>✕ Câu sai</span>
+        </div>
+        <div class="result-kpi-card">
+          <strong>${stats.accuracy}%</strong>
+          <span>🎯 Chính xác</span>
+        </div>
+        <div class="result-kpi-card is-clin">
+          <strong>${stats.clinTotal > 0 ? `${stats.clinCorrect}/${stats.clinTotal}` : `${stats.unanswered}`}</strong>
+          <span>${stats.clinTotal > 0 ? "🩺 Câu lâm sàng" : "○ Chưa làm"}</span>
+        </div>
+      </div>
+
+      ${breakdownHtml}
+
+      <div class="result-actions">
+        ${
+          stats.wrong > 0 && actions && actions.onReviewWrong
+            ? `<button type="button" class="action-btn" id="res-act-wrong">❌ Xem lại ${stats.wrong} câu sai</button>`
+            : ""
+        }
+        ${
+          actions && actions.canNewMock && actions.onNewMock
+            ? `<button type="button" class="action-btn is-primary" id="res-act-newmock">🩺 Tạo đề lâm sàng mới</button>`
+            : ""
+        }
+        ${
+          actions && actions.onReset
+            ? `<button type="button" class="action-btn" id="res-act-reset">↺ Làm lại lượt này</button>`
+            : ""
+        }
+        <button type="button" class="action-btn" id="res-act-close">Xem lại bài làm</button>
+      </div>
+    `;
+
+    const bWrong = document.getElementById("res-act-wrong");
+    if (bWrong && actions.onReviewWrong) {
+      bWrong.addEventListener("click", () => {
+        closeQuizResultModal();
+        actions.onReviewWrong();
+      });
+    }
+    const bNew = document.getElementById("res-act-newmock");
+    if (bNew && actions.onNewMock) {
+      bNew.addEventListener("click", () => {
+        closeQuizResultModal();
+        actions.onNewMock();
+      });
+    }
+    const bReset = document.getElementById("res-act-reset");
+    if (bReset && actions.onReset) {
+      bReset.addEventListener("click", () => {
+        closeQuizResultModal();
+        actions.onReset();
+      });
+    }
+    const bClose = document.getElementById("res-act-close");
+    if (bClose) bClose.addEventListener("click", closeQuizResultModal);
+
+    quizResultModal.classList.remove("hidden");
+  }
+
+  // --------------------------------------------------------------------------
   // Toast Utility
   // --------------------------------------------------------------------------
   let toastTimer = null;
@@ -2202,6 +2877,14 @@
     if (e.target === infoModal) infoModal.classList.add("hidden");
   });
 
+  const closeQuizResultBtn = document.getElementById("close-quiz-result-btn");
+  if (closeQuizResultBtn) closeQuizResultBtn.addEventListener("click", closeQuizResultModal);
+  if (quizResultModal) {
+    quizResultModal.addEventListener("click", (e) => {
+      if (e.target === quizResultModal) closeQuizResultModal();
+    });
+  }
+
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -2210,6 +2893,7 @@
       closeSearchModal();
       progressModal.classList.add("hidden");
       infoModal.classList.add("hidden");
+      closeQuizResultModal();
     }
   });
 

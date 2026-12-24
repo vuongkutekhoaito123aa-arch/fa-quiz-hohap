@@ -2193,3 +2193,419 @@ kbd {
   padding: 3px 9px;
   border-radius: 999px;
 }
+
+.exam-set-card.is-clinical-featured {
+  background: linear-gradient(135deg, #4f46e5 0%, #6d28d9 55%, #0f766e 100%);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 14px 30px rgba(79, 70, 229, 0.24);
+}
+
+.exam-set-card.is-clinical-featured .exam-group-pill {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fef08a;
+}
+
+.exam-set-card.is-clinical-featured .exam-count-pill {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.exam-set-card.is-clinical-featured .exam-set-title {
+  color: #ffffff;
+}
+
+.exam-set-card.is-clinical-featured .exam-set-foot {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.exam-set-card.is-clinical-featured .exam-go-link {
+  color: #fef08a;
+}
+
+/* ==========================================================================
+   Clinical Question Badges & Curated Random Mock Banner
+   ========================================================================== */
+.q-clin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.q-clin-badge.is-case {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.q-clin-badge.is-clinical {
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
+}
+
+.metric-pill.score10 {
+  background: linear-gradient(135deg, #fef9c3 0%, #fde68a 100%);
+  color: #92400e;
+  border: 1px solid #fcd34d;
+  font-weight: 800;
+}
+
+.clinical-mock-banner {
+  background: linear-gradient(135deg, #eef2ff 0%, #ecfdf5 100%);
+  border: 1.5px solid #c7d2fe;
+  border-radius: 16px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.clinical-mock-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.clinical-mock-info strong {
+  font-size: 14.5px;
+  color: #312e81;
+}
+
+.clinical-mock-info span {
+  font-size: 12.8px;
+  color: #475569;
+}
+
+.clinical-mock-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mock-size-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.mock-size-pill {
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mock-size-pill:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.mock-size-pill.active {
+  background: var(--brand-purple);
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   Inline Quiz Finish Banner & 10-Point Scoreboard Modal
+   ========================================================================== */
+.quiz-finish-banner {
+  background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #ecfdf5 100%);
+  border: 2px solid #818cf8;
+  border-radius: 18px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  box-shadow: 0 8px 22px rgba(91, 66, 243, 0.12);
+}
+
+.quiz-finish-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.quiz-finish-mini-score {
+  min-width: 78px;
+  height: 54px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--brand-purple);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.1;
+}
+
+.quiz-finish-mini-score strong {
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.quiz-finish-mini-score span {
+  font-size: 10.5px;
+  opacity: 0.88;
+}
+
+.quiz-finish-banner-text h4 {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.quiz-finish-banner-text p {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.quiz-finish-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.result-modal-card {
+  width: min(620px, 95vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 24px 26px 26px;
+}
+
+.result-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.result-hero-box {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+  border: 1.5px solid var(--border);
+  border-radius: 20px;
+  padding: 20px 22px;
+  flex-wrap: wrap;
+}
+
+.score-ring {
+  width: 122px;
+  height: 122px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.score-ring-inner {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.score-ring-val {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.6px;
+}
+
+.score-ring-max {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.result-grade-col {
+  flex: 1;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.result-grade-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.result-grade-badge.grade-excellent { background: #d1fae5; color: #065f46; }
+.result-grade-badge.grade-good { background: #dcfce7; color: #166534; }
+.result-grade-badge.grade-fair { background: #dbeafe; color: #1e40af; }
+.result-grade-badge.grade-avg { background: #fef3c7; color: #92400e; }
+.result-grade-badge.grade-weak { background: #ffedd5; color: #9a3412; }
+.result-grade-badge.grade-fail { background: #fee2e2; color: #991b1b; }
+
+.result-grade-note {
+  font-size: 13.5px;
+  color: #334155;
+  line-height: 1.5;
+}
+
+.result-subscore-note {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  background: #ffffff;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin-top: 2px;
+}
+
+.result-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.result-kpi-card {
+  background: #ffffff;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 10px;
+  text-align: center;
+}
+
+.result-kpi-card strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.result-kpi-card span {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.result-kpi-card.is-good strong { color: #15803d; }
+.result-kpi-card.is-bad strong { color: #dc2626; }
+.result-kpi-card.is-clin strong { color: #4f46e5; }
+
+.result-breakdown-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px 16px;
+}
+
+.result-breakdown-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #334155;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.result-breakdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.result-bd-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.result-bd-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12.8px;
+  gap: 8px;
+}
+
+.result-bd-head strong {
+  color: var(--text);
+}
+
+.result-bd-head span {
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.result-bd-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.result-bd-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.result-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+@media (max-width: 560px) {
+  .result-hero-box {
+    justify-content: center;
+    text-align: center;
+  }
+  .result-grade-badge {
+    align-self: center;
+  }
+  .result-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .result-actions {
+    justify-content: stretch;
+  }
+  .result-actions .action-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

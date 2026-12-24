@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261223h" />
+  <link rel="stylesheet" href="styles.css?v=20261224a" />
 </head>
 <body>
   <!-- Top Navigation Bar (FA Quiz Style) -->
@@ -111,18 +111,32 @@
         <p>Trang web tổng hợp đầy đủ <strong>15 tài liệu gốc</strong> từ <code>E:\Hohap\Lý thuyết</code> và <strong>2.192 câu hỏi trắc nghiệm</strong> (1.551 câu theo bài + 641 câu trong 9 đề ôn tập &amp; thi tổng hợp) sát đề thi Module Hô hấp — Đại học Y Dược Thái Bình.</p>
         <ul class="info-list">
           <li><strong>13 file PDF gốc</strong> (<code>bai1.pdf</code> → <code>bai13.pdf</code>), <strong>1 file Word</strong> (<code>bai14.doc</code>) và <strong>1 bài giảng PowerPoint</strong> (56 slide kèm 11 Case lâm sàng).</li>
-          <li><strong>Mục Trắc nghiệm tích hợp sẵn</strong> trong cả <strong>7 thư mục phân môn</strong> lẫn <strong>từng bài học con</strong>: hỗ trợ chấm điểm tức thì, trộn đề, thi thử nhanh 20 câu, lọc câu sai và bật/tắt đáp án ôn nhanh.</li>
+          <li><strong>Mục Trắc nghiệm tích hợp sẵn</strong> trong cả <strong>7 thư mục phân môn</strong>, <strong>15 bài học con</strong> và <strong>9 đề ôn tập</strong>: tự động chấm điểm <strong>thang 10</strong> khi hoàn thành, tạo đề ngẫu nhiên ưu tiên <strong>câu hay &amp; có ý nghĩa lâm sàng</strong>, tự cuộn xuống câu dưới và lưu câu sai để ôn lại.</li>
         </ul>
         <p class="info-tip">💡 Mẹo: Nhấn <kbd>Ctrl</kbd> + <kbd>K</kbd> bất cứ lúc nào để tìm nhanh từ khóa trong tất cả 15 bài học.</p>
       </div>
     </div>
   </div>
 
+  <!-- Quiz Result Scoreboard Modal (10-Point Scale) -->
+  <div class="modal-backdrop hidden" id="quiz-result-modal" role="dialog" aria-modal="true" aria-labelledby="quiz-result-modal-title">
+    <div class="modal-card result-modal-card">
+      <div class="info-modal-head">
+        <div>
+          <span class="modal-eyebrow" id="quiz-result-eyebrow">KẾT QUẢ BÀI LÀM • THANG ĐIỂM 10</span>
+          <h2 id="quiz-result-modal-title">Bảng thống kê kết quả</h2>
+        </div>
+        <button type="button" class="icon-close-btn" id="close-quiz-result-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div id="quiz-result-modal-body" class="result-modal-body"></div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="data/hohap-data.js?v=20261223h"></script>
-  <script src="data/quiz-data.js?v=20261223h"></script>
-  <script src="app.js?v=20261223h"></script>
+  <script src="data/hohap-data.js?v=20261224a"></script>
+  <script src="data/quiz-data.js?v=20261224a"></script>
+  <script src="app.js?v=20261224a"></script>
 </body>
 </html>
