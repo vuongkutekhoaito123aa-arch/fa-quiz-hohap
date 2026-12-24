@@ -51,8 +51,35 @@
     completed: new Set(loadJson(STORAGE_DONE_KEY, [])),
     // Map uid -> { count: number, lastPicked: number, updatedAt: number }
     wrongBank: loadAndMigrateWrongBank(),
-    quizSessions: {}
+    quizSessions: {},
+    mixExam: {
+      phase: "setup", // "setup" | "taking" | "submitted"
+      mode: "midterm", // "midterm" (30 câu - độ khó trung bình) | "final" (60 câu - độ khó cao)
+      selectedLessonIds: new Set(),
+      items: [],
+      answers: {},
+      expandedExplain: {},
+      reviewFilter: "all", // "all" | "wrong" | "correct"
+      startedAt: 0,
+      elapsedSec: 0,
+      recentUids: new Set()
+    }
   };
+  let mixTimerInterval = null;
+
+  function stopMixTimer() {
+    if (mixTimerInterval) {
+      clearInterval(mixTimerInterval);
+      mixTimerInterval = null;
+    }
+  }
+
+  function formatDuration(totalSec) {
+    const s = Math.max(0, Math.floor(totalSec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
 
   function loadJson(key, fallback) {
     try {
@@ -178,7 +205,9 @@
       ref: item.ref || "",
       refLid: item.refLid || lessonId,
       cs: typeof item.cs === "number" ? item.cs : 0,
-      tag: item.tag || "core"
+      tag: item.tag || "core",
+      ds: typeof item.ds === "number" ? item.ds : 25,
+      diff: item.diff || "medium"
     }));
   }
 
@@ -224,7 +253,9 @@
       ref: item.ref || "",
       refLid: item.refLid || "bai1",
       cs: typeof item.cs === "number" ? item.cs : 0,
-      tag: item.tag || "core"
+      tag: item.tag || "core",
+      ds: typeof item.ds === "number" ? item.ds : 25,
+      diff: item.diff || "medium"
     }));
   }
 
@@ -335,6 +366,95 @@
     }
 
     // Final random order for realistic exam flow
+    shuffleInPlace(picked);
+    return picked;
+  }
+
+  // Difficulty-aware clinical exam builder for "Trộn đề thi thử":
+  // - mode === "midterm": 30 câu, ưu tiên câu hay & lâm sàng ở độ khó Trung bình – Khá
+  // - mode === "final"  : 60 câu, ưu tiên câu hay & lâm sàng ở độ khó Khó & Chuyên sâu
+  function buildMixExamQuestions(selectedLessonIds, mode, recentSet) {
+    const targetCount = mode === "final" ? 60 : 30;
+    const ids = [...selectedLessonIds];
+    if (!ids.length) return [];
+
+    const recent = recentSet instanceof Set ? recentSet : new Set();
+
+    const scoreForMode = (it) => {
+      const cs = typeof it.cs === "number" ? it.cs : 0;
+      const ds = typeof it.ds === "number" ? it.ds : 25;
+      let s = 0;
+
+      if (mode === "final") {
+        // 60 câu Kết thúc học phần: ưu tiên câu khó nhất + giàu ý nghĩa lâm sàng nhất
+        s = ds * 1.25 + cs * 0.95;
+        if (it.diff === "hard") s += 28;
+        else if (it.diff === "medium") s += 8;
+        else s -= 20;
+        if (it.tag === "case") s += 20;
+        else if (it.tag === "clinical") s += 12;
+        else if (it.tag === "mechanism") s += 5;
+      } else {
+        // 30 câu Giữa học phần: ưu tiên câu hay & lâm sàng mức độ Trung bình – Khá
+        const distFromMid = Math.abs(ds - 46);
+        const diffFit = Math.max(-18, 28 - distFromMid * 0.72);
+        s = cs * 0.95 + diffFit;
+        if (it.diff === "medium") s += 16;
+        else if (it.diff === "hard" && ds <= 74) s += 6;
+        else if (it.diff === "hard") s -= 8;
+        else s -= 10;
+        if (it.tag === "clinical") s += 14;
+        else if (it.tag === "case") s += 12;
+        else if (it.tag === "mechanism") s += 8;
+      }
+
+      if (state.wrongBank[it.uid]) s += 5;
+      if (recent.has(it.uid)) s -= 34;
+      return s;
+    };
+
+    const buckets = [];
+    let totalAvail = 0;
+    ids.forEach((lid) => {
+      const arr = getLessonQuiz(lid);
+      if (!arr.length) return;
+      totalAvail += arr.length;
+      const ranked = arr
+        .map((it) => ({ it, eff: scoreForMode(it) + Math.random() * 8 }))
+        .sort((a, b) => b.eff - a.eff)
+        .map((x) => x.it);
+      buckets.push({ list: ranked, cursor: 0 });
+    });
+
+    const count = Math.min(targetCount, totalAvail);
+    shuffleInPlace(buckets);
+
+    const picked = [];
+    const pickedUids = new Set();
+    let safety = 0;
+    while (picked.length < count && safety < count * 6) {
+      let progressed = false;
+      for (let i = 0; i < buckets.length && picked.length < count; i++) {
+        const bk = buckets[i];
+        if (bk.cursor < bk.list.length) {
+          const cand = bk.list[bk.cursor++];
+          if (!pickedUids.has(cand.uid)) {
+            picked.push(cand);
+            pickedUids.add(cand.uid);
+            progressed = true;
+          }
+        }
+      }
+      if (!progressed) break;
+      safety++;
+    }
+
+    picked.forEach((it) => recent.add(it.uid));
+    if (recent.size >= Math.max(count * 2, Math.floor(totalAvail * 0.65))) {
+      recent.clear();
+      picked.forEach((it) => recent.add(it.uid));
+    }
+
     shuffleInPlace(picked);
     return picked;
   }
@@ -609,6 +729,16 @@
         <rect x="20" y="18" width="88" height="92" rx="14"/>
         <path d="M64 34v60"/>
         <path d="M44 44c8 4 32 4 40 0M40 58c10 4 38 4 48 0M42 72c9 4 35 4 44 0M48 86c7 3 25 3 32 0"/>
+      </svg>`,
+    mix: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="24" y="20" width="80" height="92" rx="14"/>
+        <path d="M46 20v-4a6 6 0 0 1 6-6h24a6 6 0 0 1 6 6v4"/>
+        <path d="M40 48l7 7 13-14"/>
+        <path d="M68 48h22"/>
+        <path d="M40 72l7 7 13-14"/>
+        <path d="M68 72h22"/>
+        <path d="M42 94h48"/>
       </svg>`
   };
 
@@ -637,6 +767,9 @@
     if (!parts.length || parts[0] === "home") return { view: "home" };
     if (parts[0] === "hohap") {
       return { view: "hohap", sub: parts[1] || null };
+    }
+    if (parts[0] === "mix-exam") {
+      return { view: "mix-exam" };
     }
     if (parts[0] === "exam" && parts[1]) {
       return { view: "exam", id: parts[1], sub: parts[2] || "quiz" };
@@ -670,6 +803,10 @@
       navHohap.classList.toggle("active", route.view !== "home");
     }
 
+    if (route.view !== "mix-exam") {
+      stopMixTimer();
+    }
+
     if (route.view === "home") {
       renderHome(root);
     } else if (route.view === "hohap") {
@@ -678,6 +815,8 @@
       else if (route.sub === "all") state.hohapTab = "all";
       else if ((state.hohapTab === "retry" || state.hohapTab === "exams") && !route.sub) state.hohapTab = "folders";
       renderHohap(root);
+    } else if (route.view === "mix-exam") {
+      renderMixExamView(root);
     } else if (route.view === "exam") {
       renderExamSet(root, route.id, route.sub);
     } else if (route.view === "folder") {
@@ -790,7 +929,7 @@
         </div>
         <div class="module-hero-stats">
           <div class="stat-chip">
-            <strong>${totalFolders}</strong>
+            <strong>${totalFolders + 1}</strong>
             <span>Thư mục con</span>
           </div>
           <div class="stat-chip">
@@ -811,7 +950,7 @@
       <div class="hohap-toolbar">
         <div class="segmented-control" role="tablist" aria-label="Chế độ hiển thị">
           <button type="button" class="seg-btn ${state.hohapTab === "folders" ? "active" : ""}" data-tab="folders">
-            📁 Thư mục con (${totalFolders})
+            📁 Thư mục con (${totalFolders + 1})
           </button>
           <button type="button" class="seg-btn ${state.hohapTab === "all" ? "active" : ""}" data-tab="all">
             📄 Tất cả bài học (${totalLessons})
@@ -968,6 +1107,9 @@
     }
 
     if (state.hohapTab === "folders") {
+      const showMixFolder =
+        !q ||
+        "trộn đề thi thử giữa học phần kết thúc học phần 30 câu 60 câu lâm sàng ẩn đáp án".includes(q);
       const matchedFolders = DATA.folders.filter((folder) => {
         if (!q) return true;
         const lessons = getLessonsInFolder(folder);
@@ -983,10 +1125,38 @@
         );
       });
 
-      if (!matchedFolders.length) {
+      const mixCardHtml = showMixFolder
+        ? `
+          <article
+            class="folder-card is-mix-featured"
+            data-mix-folder="1"
+            tabindex="0"
+            role="button"
+            aria-label="Thư mục Trộn đề thi thử — chọn bài học và thi thử 30 câu hoặc 60 câu ẩn đáp án tới khi nộp bài"
+          >
+            <div class="folder-top-row">
+              <div class="folder-icon-wrap" aria-hidden="true">${ICONS.mix}</div>
+              <span class="folder-count-badge">🎯 30 câu / 60 câu • 🔒 Ẩn đáp án</span>
+            </div>
+            <div class="folder-eyebrow">THI THỬ CHỌN BÀI • LỌC CÂU HAY &amp; LÂM SÀNG</div>
+            <h2 class="folder-title">Trộn đề thi thử</h2>
+            <p class="folder-desc">Tick chọn các bài muốn thi, tự động lọc câu hay &amp; có ý nghĩa lâm sàng nhất. Hỗ trợ 30 câu (Giữa học phần — mức trung bình) và 60 câu (Kết thúc học phần — mức khó), chỉ hiện đáp án sau khi xác nhận nộp bài.</p>
+            <div class="folder-files-preview">
+              <span class="file-chip" style="background: rgba(255, 255, 255, 0.22); color: #ffffff;">📘 30 câu (Giữa HP)</span>
+              <span class="file-chip" style="background: rgba(255, 255, 255, 0.22); color: #ffffff;">🏆 60 câu (Cuối HP)</span>
+              <span class="file-chip" style="background: rgba(253, 224, 71, 0.28); color: #fef08a;">📊 Chấm thang 10</span>
+            </div>
+            <div class="folder-progress-bar" title="Chọn bài bất kỳ trong 15 bài học">
+              <div class="folder-progress-fill" style="width: 100%; background: rgba(253, 224, 71, 0.85);"></div>
+            </div>
+          </article>
+        `
+        : "";
+
+      if (!matchedFolders.length && !showMixFolder) {
         slot.innerHTML = `<div class="empty-state">Không tìm thấy thư mục nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
       } else {
-        slot.innerHTML = `<div class="folder-grid">${matchedFolders
+        slot.innerHTML = `<div class="folder-grid">${mixCardHtml}${matchedFolders
           .map((folder) => {
             const lessons = getLessonsInFolder(folder);
             const folderQuizCount = getFolderQuiz(folder).length;
@@ -1032,7 +1202,8 @@
       }
 
       slot.querySelectorAll(".folder-card").forEach((card) => {
-        const go = () => navigate(`#folder/${card.getAttribute("data-folder-id")}`);
+        const isMix = card.getAttribute("data-mix-folder") === "1";
+        const go = () => navigate(isMix ? "#mix-exam" : `#folder/${card.getAttribute("data-folder-id")}`);
         card.addEventListener("click", go);
         card.addEventListener("keydown", (e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -1063,6 +1234,793 @@
       }
       bindLessonCardClicks(slot);
     }
+  }
+
+  // --------------------------------------------------------------------------
+  // Subfolder "Trộn đề thi thử" — Custom Lesson Selection & Hidden-Answer Exam
+  // --------------------------------------------------------------------------
+  function renderMixExamView(root) {
+    const mx = state.mixExam;
+
+    if (mx.phase === "setup") {
+      stopMixTimer();
+
+      const allLessons = getSortedAllLessons();
+      const selectedIds = mx.selectedLessonIds;
+      const targetCount = mx.mode === "final" ? 60 : 30;
+
+      // Compute available counts for currently ticked lessons
+      let availTotal = 0;
+      let availClin = 0;
+      let availHard = 0;
+      selectedIds.forEach((lid) => {
+        const qs = getLessonQuiz(lid);
+        availTotal += qs.length;
+        qs.forEach((it) => {
+          if (it.tag === "case" || it.tag === "clinical") availClin++;
+          if (it.diff === "hard") availHard++;
+        });
+      });
+
+      const actualCount = Math.min(targetCount, availTotal);
+      const isShortPool = selectedIds.size > 0 && availTotal < targetCount;
+
+      const groupsHtml = DATA.folders
+        .map((folder) => {
+          const lessons = getLessonsInFolder(folder);
+          const allChecked = lessons.length > 0 && lessons.every((l) => selectedIds.has(l.id));
+          const checksHtml = lessons
+            .map((l) => {
+              const qs = getLessonQuiz(l.id);
+              const clinCnt = qs.filter((x) => x.tag === "case" || x.tag === "clinical").length;
+              const hardCnt = qs.filter((x) => x.diff === "hard").length;
+              const checked = selectedIds.has(l.id);
+              return `
+                <label class="mix-lesson-check ${checked ? "is-checked" : ""}" data-mix-lid="${l.id}">
+                  <input type="checkbox" value="${l.id}" ${checked ? "checked" : ""} />
+                  <div class="mix-lesson-check-body">
+                    <span class="mix-lesson-check-title">${escapeHtml(l.code)}: ${escapeHtml(l.title)}</span>
+                    <span class="mix-lesson-check-meta">📝 ${qs.length} câu • 🩺 ${clinCnt} lâm sàng • 🔥 ${hardCnt} câu khó</span>
+                  </div>
+                </label>
+              `;
+            })
+            .join("");
+
+          return `
+            <div class="mix-folder-group">
+              <div class="mix-folder-group-head">
+                <div class="mix-folder-group-title">
+                  <span class="mix-folder-dot" style="background:${folder.color};"></span>
+                  <span>${escapeHtml(folder.name)} (${lessons.length} bài)</span>
+                </div>
+                <button type="button" class="mix-group-toggle-btn" data-toggle-group="${folder.id}">
+                  ${allChecked ? "✕ Bỏ chọn phân môn" : "✓ Chọn cả phân môn"}
+                </button>
+              </div>
+              <div class="mix-lesson-grid">${checksHtml}</div>
+            </div>
+          `;
+        })
+        .join("");
+
+      root.innerHTML = `
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <a href="#home">Trang chủ</a>
+          <span class="breadcrumb-sep">/</span>
+          <a href="#hohap">Hô Hấp</a>
+          <span class="breadcrumb-sep">/</span>
+          <span class="breadcrumb-current">Trộn đề thi thử</span>
+        </nav>
+
+        <section class="module-hero" style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 48%, #0f766e 100%);">
+          <div class="module-hero-left">
+            <div class="module-hero-icon" aria-hidden="true">${ICONS.mix}</div>
+            <div>
+              <span class="module-eyebrow">THƯ MỤC CON • THI THỬ LÂM SÀNG ẨN ĐÁP ÁN</span>
+              <h1>Trộn đề thi thử</h1>
+              <p>Tick chọn các bài học bạn muốn kiểm tra. Hệ thống sẽ tự động chọn lọc <strong>những câu hỏi hay nhất, giàu ý nghĩa lâm sàng nhất</strong>, trộn thành bài thi hoàn chỉnh và <strong>chỉ mở đáp án + chấm thang điểm 10 sau khi bạn xác nhận làm xong</strong>.</p>
+            </div>
+          </div>
+          <div class="module-hero-stats">
+            <div class="stat-chip">
+              <strong id="mix-hero-selected">${selectedIds.size}/${allLessons.length}</strong>
+              <span>Bài đã tick</span>
+            </div>
+            <div class="stat-chip">
+              <strong id="mix-hero-target">${targetCount}</strong>
+              <span>Số câu đề</span>
+            </div>
+            <div class="stat-chip">
+              <strong id="mix-hero-avail">${availTotal}</strong>
+              <span>Câu khả dụng</span>
+            </div>
+          </div>
+        </section>
+
+        <div class="hohap-toolbar">
+          <div class="segmented-control">
+            <button type="button" class="seg-btn active">⚙️ Thiết lập đề thi thử</button>
+          </div>
+          <a href="#hohap" class="action-btn">← Quay lại thư mục Hô Hấp</a>
+        </div>
+
+        <div class="mix-setup-wrap">
+          <section class="mix-section-card">
+            <div class="mix-section-head">
+              <div>
+                <h2>1. Chọn chế độ &amp; độ khó đề thi</h2>
+                <p>Mỗi chế độ có cơ chế chọn lọc độ khó khác nhau, luôn ưu tiên các câu hay &amp; có ý nghĩa lâm sàng nhất.</p>
+              </div>
+            </div>
+            <div class="mix-mode-grid">
+              <button type="button" class="mix-mode-card ${mx.mode === "midterm" ? "active" : ""}" data-mix-mode="midterm">
+                <div class="mix-mode-top">
+                  <span class="mix-mode-title">📘 Thi Giữa Học Phần (30 câu)</span>
+                  <span class="mix-diff-badge is-medium">Độ khó: Trung bình – Khá</span>
+                </div>
+                <p class="mix-mode-desc">Tuyển chọn 30 câu hỏi lâm sàng &amp; cơ chế trọng tâm ở mức độ trung bình – khá, cân bằng đều giữa các bài đã chọn. Phù hợp ôn thi giữa học phần.</p>
+                <div class="mix-mode-meta">
+                  <span>🎯 30 câu chọn lọc</span>
+                  <span>•</span>
+                  <span>🔒 Ẩn đáp án tới khi nộp</span>
+                  <span>•</span>
+                  <span>📊 Thang điểm 10</span>
+                </div>
+              </button>
+
+              <button type="button" class="mix-mode-card is-hard ${mx.mode === "final" ? "active" : ""}" data-mix-mode="final">
+                <div class="mix-mode-top">
+                  <span class="mix-mode-title">🏆 Kết Thúc Học Phần (60 câu)</span>
+                  <span class="mix-diff-badge is-hard">Độ khó: Khó &amp; Chuyên sâu</span>
+                </div>
+                <p class="mix-mode-desc">Ưu tiên mạnh các câu hỏi khó hơn &amp; chuyên sâu lâm sàng nhất: ca bệnh nhiều dữ kiện, tính toán khí máu, chẩn đoán phân biệt, xử trí/độc tính thuốc và bẫy ngoại trừ.</p>
+                <div class="mix-mode-meta">
+                  <span>🔥 60 câu nâng cao</span>
+                  <span>•</span>
+                  <span>🔒 Ẩn đáp án tới khi nộp</span>
+                  <span>•</span>
+                  <span>📊 Thang điểm 10</span>
+                </div>
+              </button>
+            </div>
+          </section>
+
+          <section class="mix-section-card">
+            <div class="mix-section-head">
+              <div>
+                <h2>2. Tick chọn các bài học muốn đưa vào đề</h2>
+                <p>Bạn có thể chọn 1 bài, vài bài theo nhóm phân môn, hoặc toàn bộ 15 bài học.</p>
+              </div>
+              <div class="mix-quick-bar">
+                <button type="button" class="action-btn is-primary" id="mix-select-all">✓ Chọn tất cả (15 bài)</button>
+                <button type="button" class="action-btn" id="mix-select-midterm">📘 Giữa kỳ (Bài 1–8)</button>
+                <button type="button" class="action-btn" id="mix-select-second">📕 Nửa sau (Bài 9–CĐHA)</button>
+                <button type="button" class="action-btn" id="mix-clear-all">✕ Bỏ chọn hết</button>
+              </div>
+            </div>
+            <div class="mix-groups-list">${groupsHtml}</div>
+          </section>
+
+          <div class="mix-launch-bar">
+            <div class="mix-launch-summary">
+              <strong id="mix-summary-main">
+                ${
+                  selectedIds.size === 0
+                    ? "Chưa chọn bài học nào — hãy tick ít nhất 1 bài ở trên để tạo đề"
+                    : `Đã chọn ${selectedIds.size} bài • Đề ${mx.mode === "final" ? "Kết thúc học phần (Khó)" : "Giữa học phần (Trung bình)"}: ${actualCount} câu`
+                }
+              </strong>
+              <span id="mix-summary-sub" class="${isShortPool ? "mix-launch-warn" : ""}">
+                ${
+                  selectedIds.size === 0
+                    ? "Gợi ý: Bấm “Giữa kỳ (Bài 1–8)” hoặc “Chọn tất cả (15 bài)” để chọn nhanh."
+                    : isShortPool
+                      ? `Lưu ý: Các bài đã tick có tổng ${availTotal} câu (ít hơn ${targetCount}), hệ thống sẽ lấy toàn bộ ${actualCount} câu hay nhất hiện có.`
+                      : `Nguồn khả dụng: ${availTotal} câu (gồm ${availClin} câu lâm sàng & ${availHard} câu độ khó cao) — đáp án sẽ ẩn hoàn toàn cho đến khi bạn xác nhận nộp bài.`
+                }
+              </span>
+            </div>
+            <button type="button" class="mix-start-btn" id="mix-start-exam-btn" ${selectedIds.size === 0 ? "disabled" : ""}>
+              🚀 Tạo đề ${actualCount || targetCount} câu &amp; Bắt đầu thi →
+            </button>
+          </div>
+        </div>
+      `;
+
+      // Bind mode switches
+      root.querySelectorAll(".mix-mode-card[data-mix-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          mx.mode = btn.getAttribute("data-mix-mode");
+          renderMixExamView(root);
+        });
+      });
+
+      // Bind individual lesson checkboxes
+      root.querySelectorAll('.mix-lesson-check input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener("change", () => {
+          const lid = cb.value;
+          if (cb.checked) selectedIds.add(lid);
+          else selectedIds.delete(lid);
+          renderMixExamView(root);
+        });
+      });
+
+      // Bind per-folder group toggle
+      root.querySelectorAll(".mix-group-toggle-btn[data-toggle-group]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const folder = getFolderById(btn.getAttribute("data-toggle-group"));
+          if (!folder) return;
+          const lessons = getLessonsInFolder(folder);
+          const allChecked = lessons.every((l) => selectedIds.has(l.id));
+          lessons.forEach((l) => {
+            if (allChecked) selectedIds.delete(l.id);
+            else selectedIds.add(l.id);
+          });
+          renderMixExamView(root);
+        });
+      });
+
+      // Bind quick presets
+      document.getElementById("mix-select-all").addEventListener("click", () => {
+        allLessons.forEach((l) => selectedIds.add(l.id));
+        renderMixExamView(root);
+      });
+      document.getElementById("mix-select-midterm").addEventListener("click", () => {
+        selectedIds.clear();
+        ["bai1", "bai2", "bai3", "bai4", "bai5", "bai6", "bai7", "bai8"].forEach((id) => selectedIds.add(id));
+        mx.mode = "midterm";
+        renderMixExamView(root);
+      });
+      document.getElementById("mix-select-second").addEventListener("click", () => {
+        selectedIds.clear();
+        ["bai9", "bai10", "bai11", "bai12", "bai13", "bai14", "cdha-slides"].forEach((id) => selectedIds.add(id));
+        renderMixExamView(root);
+      });
+      document.getElementById("mix-clear-all").addEventListener("click", () => {
+        selectedIds.clear();
+        renderMixExamView(root);
+      });
+
+      // Start exam!
+      document.getElementById("mix-start-exam-btn").addEventListener("click", () => {
+        if (selectedIds.size === 0) return;
+        startMixExamRun(root);
+      });
+      return;
+    }
+
+    // ========================================================================
+    // Phase B ("taking" — Hidden Answers) & Phase C ("submitted" — Full Review)
+    // ========================================================================
+    const isSubmitted = mx.phase === "submitted";
+    const isFinalMode = mx.mode === "final";
+    const modeTitle = isFinalMode
+      ? `Kết thúc học phần — ${mx.items.length} câu (Độ khó: Khó & Chuyên sâu)`
+      : `Thi giữa học phần — ${mx.items.length} câu (Độ khó: Trung bình – Khá)`;
+
+    const stats = computeQuizStats(mx.items, mx.answers);
+    const letters = ["A", "B", "C", "D", "E"];
+
+    if (!isSubmitted) {
+      stopMixTimer();
+      mixTimerInterval = setInterval(() => {
+        const el = document.getElementById("mix-live-timer");
+        if (!el) {
+          stopMixTimer();
+          return;
+        }
+        mx.elapsedSec = Math.floor((Date.now() - mx.startedAt) / 1000);
+        el.textContent = `⏱ ${formatDuration(mx.elapsedSec)}`;
+      }, 1000);
+    } else {
+      stopMixTimer();
+    }
+
+    const visibleItems = mx.items
+      .map((item, idx) => ({ item, num: idx + 1 }))
+      .filter(({ item }) => {
+        if (!isSubmitted) return true;
+        const picked = mx.answers[item.uid];
+        const isRight = picked !== undefined && picked === item.ans;
+        if (mx.reviewFilter === "wrong") return !isRight;
+        if (mx.reviewFilter === "correct") return isRight;
+        return true;
+      });
+
+    const navButtonsHtml = mx.items
+      .map((item, idx) => {
+        const picked = mx.answers[item.uid];
+        let cls = "";
+        if (!isSubmitted) {
+          if (picked !== undefined) cls = "is-picked";
+        } else if (picked === undefined) {
+          cls = "is-blank";
+        } else if (picked === item.ans) {
+          cls = "is-right";
+        } else {
+          cls = "is-wrong";
+        }
+        return `<button type="button" class="mix-nav-btn ${cls}" data-mix-jump="${item.uid}" title="Câu ${idx + 1}">${idx + 1}</button>`;
+      })
+      .join("");
+
+    const cardsHtml = visibleItems.length
+      ? visibleItems
+          .map(({ item, num }) => {
+            const picked = mx.answers[item.uid];
+            const isPicked = picked !== undefined;
+            const isRight = isSubmitted && isPicked && picked === item.ans;
+            const isWrong = isSubmitted && isPicked && picked !== item.ans;
+            const isBlank = isSubmitted && !isPicked;
+
+            let cardCls = "";
+            if (!isSubmitted && isPicked) cardCls = "is-picked";
+            else if (isRight) cardCls = "is-correct";
+            else if (isWrong) cardCls = "is-wrong";
+            else if (isBlank) cardCls = "is-blank-review";
+
+            const clinBadge =
+              item.tag === "case"
+                ? `<span class="q-clin-badge is-case">🩺 Ca lâm sàng</span>`
+                : item.tag === "clinical"
+                  ? `<span class="q-clin-badge is-clinical">⭐ Lâm sàng</span>`
+                  : "";
+
+            const diffBadge =
+              item.diff === "hard"
+                ? `<span class="q-diff-tag is-hard">🔥 Khó</span>`
+                : item.diff === "medium"
+                  ? `<span class="q-diff-tag is-medium">📘 Trung bình</span>`
+                  : "";
+
+            const optsHtml = item.opts
+              .map((optText, oi) => {
+                let optCls = "";
+                if (!isSubmitted) {
+                  if (isPicked && oi === picked) optCls = "opt-selected";
+                } else {
+                  if (oi === item.ans) optCls = "opt-correct";
+                  else if (isWrong && oi === picked) optCls = "opt-wrong";
+                }
+                return `
+                  <button
+                    type="button"
+                    class="q-option-btn ${optCls}"
+                    data-mix-uid="${item.uid}"
+                    data-mix-opt="${oi}"
+                    ${isSubmitted ? "disabled" : ""}
+                  >
+                    <span class="q-opt-letter">${letters[oi] || oi + 1}</span>
+                    <span>${escapeHtml(optText)}</span>
+                  </button>
+                `;
+              })
+              .join("");
+
+            let explainSlotHtml = "";
+            if (isSubmitted) {
+              const showExp = isWrong || isBlank || Boolean(mx.expandedExplain[item.uid]);
+              if (showExp) {
+                if (isBlank) {
+                  const correctLetter = letters[item.ans] || String(item.ans + 1);
+                  const correctText = item.opts[item.ans] || "";
+                  explainSlotHtml = `
+                    <div class="q-explain-box is-wrong-exp">
+                      <div class="q-explain-head">
+                        <span class="q-explain-title">○ Bỏ trống chưa chọn — Đáp án đúng là ${correctLetter}</span>
+                      </div>
+                      <p class="q-explain-text">Đáp án chính xác là <strong>${correctLetter}. ${escapeHtml(correctText)}</strong>. ${escapeHtml(item.exp)}</p>
+                      <div class="q-book-quote">
+                        <div class="q-book-ref">
+                          <span>📚 Trích dẫn sách: ${escapeHtml(item.ref || "Giáo trình Module Hô hấp")}</span>
+                          <a href="#lesson/${escapeHtml(item.refLid || item.lessonId)}/summary" class="q-open-book-link">📖 Xem bài giảng gốc →</a>
+                        </div>
+                        <blockquote>“${escapeHtml(item.quote || "Tham khảo nội dung chi tiết trong bài giảng tương ứng.")}”</blockquote>
+                      </div>
+                    </div>
+                  `;
+                } else {
+                  explainSlotHtml = renderExplanationBox(item, picked, isWrong, false);
+                }
+              } else {
+                explainSlotHtml = `
+                  <div class="q-explain-toggle-row">
+                    <button type="button" class="q-explain-toggle-btn" data-mix-toggle-exp="${item.uid}">
+                      💡 Xem giải thích &amp; trích dẫn sách
+                    </button>
+                  </div>
+                `;
+              }
+            }
+
+            return `
+              <article class="q-card ${cardCls}" data-mix-card="${item.uid}">
+                <div class="q-card-head">
+                  <div class="q-card-badges" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span class="q-number-badge">Câu ${num}</span>
+                    ${clinBadge}
+                    ${diffBadge}
+                    <span class="q-source-tag" style="color:var(--brand-purple); font-weight:700;">${escapeHtml(item.lessonCode)}</span>
+                    ${isBlank ? `<span class="retry-pill-badge">○ Bỏ trống</span>` : ""}
+                  </div>
+                  <span class="q-source-tag">${isSubmitted ? `Nguồn: ${escapeHtml(item.source)}` : "🔒 Đáp án đang ẩn"}</span>
+                </div>
+                <div class="q-text">${escapeHtml(item.q)}</div>
+                <div class="q-options">${optsHtml}</div>
+                <div class="q-explain-slot" data-mix-exp-slot="${item.uid}">${explainSlotHtml}</div>
+              </article>
+            `;
+          })
+          .join("")
+      : `<div class="empty-state">Không có câu hỏi nào trong bộ lọc này.</div>`;
+
+    const gradeAfterSubmit = isSubmitted ? getGradeInfo(stats.score10Total) : null;
+    const submittedBannerHtml = isSubmitted
+      ? `
+        <div class="quiz-finish-banner">
+          <div class="quiz-finish-banner-left">
+            <div class="quiz-finish-mini-score" style="background:${gradeAfterSubmit.color};">
+              <strong>${stats.score10Total.toFixed(2)}</strong>
+              <span>/ 10 điểm</span>
+            </div>
+            <div class="quiz-finish-banner-text">
+              <h4>${gradeAfterSubmit.emoji} Kết quả: ${gradeAfterSubmit.label} • ⏱ ${formatDuration(mx.elapsedSec)}</h4>
+              <p>Đúng <strong>${stats.correct}/${stats.total}</strong> câu • Sai <strong>${stats.wrong}</strong>${stats.unanswered > 0 ? ` • Bỏ trống <strong>${stats.unanswered}</strong>` : ""}${stats.clinTotal > 0 ? ` • Câu lâm sàng đúng: <strong>${stats.clinCorrect}/${stats.clinTotal}</strong>` : ""}.</p>
+            </div>
+          </div>
+          <div class="quiz-finish-banner-actions">
+            <button type="button" class="action-btn is-primary" id="mix-reopen-score-btn">📊 Mở bảng điểm (/10)</button>
+            <button type="button" class="action-btn" id="mix-reshuffle-new-btn">🔄 Trộn đề mới</button>
+            <button type="button" class="action-btn" id="mix-back-setup-btn2">⚙️ Chọn lại bài</button>
+          </div>
+        </div>
+      `
+      : "";
+
+    const reviewFiltersHtml = isSubmitted
+      ? `
+        <div class="quiz-subfilters">
+          <button type="button" class="chip-filter ${mx.reviewFilter === "all" ? "active" : ""}" data-mix-rfilter="all">
+            Tất cả (${stats.total})
+          </button>
+          <button type="button" class="chip-filter ${mx.reviewFilter === "wrong" ? "active" : ""}" data-mix-rfilter="wrong">
+            ❌ Sai &amp; bỏ trống (${stats.wrong + stats.unanswered})
+          </button>
+          <button type="button" class="chip-filter ${mx.reviewFilter === "correct" ? "active" : ""}" data-mix-rfilter="correct">
+            ✓ Câu đúng (${stats.correct})
+          </button>
+        </div>
+      `
+      : "";
+
+    root.innerHTML = `
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <a href="#home">Trang chủ</a>
+        <span class="breadcrumb-sep">/</span>
+        <a href="#hohap">Hô Hấp</a>
+        <span class="breadcrumb-sep">/</span>
+        <a href="#mix-exam" id="mix-bc-setup">Trộn đề thi thử</a>
+        <span class="breadcrumb-sep">/</span>
+        <span class="breadcrumb-current">${isFinalMode ? "Kết thúc học phần (60 câu)" : "Giữa học phần (30 câu)"}</span>
+      </nav>
+
+      <div class="quiz-workspace">
+        <div class="quiz-stats-bar">
+          <div class="quiz-metrics">
+            <span class="metric-pill accent">${isFinalMode ? "🏆 Cuối HP • Độ khó: Khó" : "📘 Giữa HP • Độ khó: Trung bình"}</span>
+            <span class="metric-pill" id="mix-progress-pill">
+              ${isSubmitted ? `✓ Đúng: ${stats.correct}/${stats.total}` : `Đã chọn: ${stats.answered}/${stats.total}`}
+            </span>
+            ${isSubmitted ? `<span class="metric-pill score10">🏆 ${stats.score10Total.toFixed(2)}/10</span>` : ""}
+            <span class="metric-pill" id="mix-live-timer">⏱ ${formatDuration(mx.elapsedSec)}</span>
+          </div>
+
+          <div class="quiz-controls">
+            ${
+              !isSubmitted
+                ? `
+                  <button type="button" class="action-btn ${state.autoScroll ? "is-primary" : ""}" id="mix-autoscroll-btn">
+                    ${state.autoScroll ? "⬇ Tự cuộn: Bật" : "⬇ Tự cuộn: Tắt"}
+                  </button>
+                  <button type="button" class="action-btn" id="mix-back-setup-btn">⚙️ Chọn lại bài</button>
+                  <button type="button" class="mix-submit-btn" id="mix-submit-top-btn">✅ Xác nhận nộp bài</button>
+                `
+                : `
+                  <button type="button" class="action-btn is-primary" id="mix-score-top-btn">📊 Bảng điểm (/10)</button>
+                  <button type="button" class="action-btn" id="mix-new-top-btn">🔄 Trộn đề mới</button>
+                  <button type="button" class="action-btn" id="mix-back-setup-btn">⚙️ Chọn lại bài</button>
+                `
+            }
+          </div>
+        </div>
+
+        ${
+          !isSubmitted
+            ? `<div class="mix-exam-notice">
+                 <span>🔒</span>
+                 <span><strong>Chế độ thi thử nghiêm túc:</strong> Đáp án đúng/sai và giải thích sách đang được ẩn hoàn toàn. Bạn có thể chọn và thay đổi phương án thoải mái trước khi bấm <strong>“Xác nhận nộp bài”</strong>.</span>
+               </div>`
+            : submittedBannerHtml
+        }
+
+        <div class="mix-nav-panel">
+          <div class="mix-nav-head">
+            <span>📋 Phiếu trả lời nhanh (${mx.items.length} câu từ ${mx.selectedLessonIds.size} bài đã chọn)</span>
+            <span>${isSubmitted ? "🟢 Đúng • 🔴 Sai • ⚪ Bỏ trống" : "🟣 Đã chọn • ⚪ Chưa chọn — bấm số câu để nhảy nhanh"}</span>
+          </div>
+          <div class="mix-nav-grid" id="mix-nav-grid">${navButtonsHtml}</div>
+        </div>
+
+        ${reviewFiltersHtml}
+
+        <div class="quiz-list" id="mix-quiz-list">${cardsHtml}</div>
+
+        ${
+          !isSubmitted
+            ? `
+              <div class="mix-submit-footer">
+                <div>
+                  <strong id="mix-footer-progress">Tiến độ bài thi: đã chọn ${stats.answered} / ${stats.total} câu</strong>
+                  <span>Chỉ khi bạn bấm xác nhận nộp bài, hệ thống mới mở đáp án, hiện giải thích trích dẫn sách và chấm điểm thang 10.</span>
+                </div>
+                <button type="button" class="mix-submit-btn" id="mix-submit-bottom-btn">✅ Xác nhận hoàn thành &amp; Xem đáp án</button>
+              </div>
+            `
+            : ""
+        }
+      </div>
+    `;
+
+    // Breadcrumb back to setup
+    const bcSetup = document.getElementById("mix-bc-setup");
+    if (bcSetup) {
+      bcSetup.addEventListener("click", (e) => {
+        e.preventDefault();
+        stopMixTimer();
+        mx.phase = "setup";
+        renderMixExamView(root);
+      });
+    }
+
+    const goBackSetup = () => {
+      stopMixTimer();
+      mx.phase = "setup";
+      renderMixExamView(root);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    const backBtn = document.getElementById("mix-back-setup-btn");
+    if (backBtn) backBtn.addEventListener("click", goBackSetup);
+    const backBtn2 = document.getElementById("mix-back-setup-btn2");
+    if (backBtn2) backBtn2.addEventListener("click", goBackSetup);
+
+    // Quick jump via Question Navigator
+    root.querySelectorAll(".mix-nav-btn[data-mix-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const uid = btn.getAttribute("data-mix-jump");
+        const target = root.querySelector(`.q-card[data-mix-card="${uid}"]`);
+        if (target) {
+          const topbar = document.querySelector(".topbar");
+          const offset = (topbar ? topbar.offsetHeight : 70) + 16;
+          const y = Math.max(0, target.getBoundingClientRect().top + window.scrollY - offset);
+          window.scrollTo({ top: y, behavior: "smooth" });
+          target.classList.add("is-next-focus");
+          setTimeout(() => target.classList.remove("is-next-focus"), 900);
+        } else if (isSubmitted && mx.reviewFilter !== "all") {
+          mx.reviewFilter = "all";
+          renderMixExamView(root);
+          setTimeout(() => {
+            const t2 = root.querySelector(`.q-card[data-mix-card="${uid}"]`);
+            if (t2) t2.scrollIntoView({ behavior: "smooth", block: "center" });
+          }, 30);
+        }
+      });
+    });
+
+    if (!isSubmitted) {
+      // Auto-scroll toggle during exam
+      const asBtn = document.getElementById("mix-autoscroll-btn");
+      if (asBtn) {
+        asBtn.addEventListener("click", () => {
+          state.autoScroll = !state.autoScroll;
+          try {
+            localStorage.setItem(STORAGE_AUTOSCROLL_KEY, JSON.stringify(state.autoScroll));
+          } catch {
+            // Ignore storage issues
+          }
+          asBtn.classList.toggle("is-primary", state.autoScroll);
+          asBtn.textContent = state.autoScroll ? "⬇ Tự cuộn: Bật" : "⬇ Tự cuộn: Tắt";
+        });
+      }
+
+      // Bind blind option clicks (ZERO answer reveal, in-place zero flicker, smooth auto-scroll)
+      root.querySelectorAll(".q-option-btn[data-mix-uid]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const uid = btn.getAttribute("data-mix-uid");
+          const optIdx = parseInt(btn.getAttribute("data-mix-opt"), 10);
+          mx.answers[uid] = optIdx;
+
+          const card = root.querySelector(`.q-card[data-mix-card="${uid}"]`);
+          if (card) {
+            card.classList.add("is-picked");
+            card.querySelectorAll(".q-option-btn").forEach((ob) => {
+              const oi = parseInt(ob.getAttribute("data-mix-opt"), 10);
+              ob.classList.toggle("opt-selected", oi === optIdx);
+            });
+          }
+
+          const navBtn = root.querySelector(`.mix-nav-btn[data-mix-jump="${uid}"]`);
+          if (navBtn) navBtn.classList.add("is-picked");
+
+          const ansCount = Object.keys(mx.answers).length;
+          const progPill = document.getElementById("mix-progress-pill");
+          if (progPill) progPill.textContent = `Đã chọn: ${ansCount}/${mx.items.length}`;
+          const footProg = document.getElementById("mix-footer-progress");
+          if (footProg) footProg.textContent = `Tiến độ bài thi: đã chọn ${ansCount} / ${mx.items.length} câu`;
+
+          // Smooth auto-scroll down to next question (or submit footer on final question)
+          if (state.autoScroll && card) {
+            if (window.__faQuizAutoScrollTimer) clearTimeout(window.__faQuizAutoScrollTimer);
+            const nextCard =
+              card.nextElementSibling && card.nextElementSibling.classList.contains("q-card")
+                ? card.nextElementSibling
+                : null;
+            const submitFooter = root.querySelector(".mix-submit-footer");
+            window.__faQuizAutoScrollTimer = setTimeout(() => {
+              const topbar = document.querySelector(".topbar");
+              const offset = (topbar ? topbar.offsetHeight : 70) + 16;
+              const target = nextCard || submitFooter;
+              if (target) {
+                const y = Math.max(0, target.getBoundingClientRect().top + window.scrollY - offset);
+                window.scrollTo({ top: y, behavior: "smooth" });
+              }
+              if (nextCard) {
+                root.querySelectorAll(".q-card.is-next-focus").forEach((el) => el.classList.remove("is-next-focus"));
+                nextCard.classList.add("is-next-focus");
+                setTimeout(() => nextCard.classList.remove("is-next-focus"), 900);
+              }
+            }, 240);
+          }
+        });
+      });
+
+      // Bind Submit Confirmation flow
+      const requestSubmitConfirm = () => {
+        const curAns = Object.keys(mx.answers).length;
+        const blankCnt = mx.items.length - curAns;
+        openMixConfirmModal(curAns, mx.items.length, blankCnt, () => {
+          finalizeMixExamSubmission(root, modeTitle);
+        });
+      };
+
+      const subTop = document.getElementById("mix-submit-top-btn");
+      const subBot = document.getElementById("mix-submit-bottom-btn");
+      if (subTop) subTop.addEventListener("click", requestSubmitConfirm);
+      if (subBot) subBot.addEventListener("click", requestSubmitConfirm);
+    } else {
+      // Review phase bindings
+      const openMixScore = () => {
+        const st = computeQuizStats(mx.items, mx.answers);
+        openQuizResultModal(modeTitle, st, {
+          isMock: true,
+          canNewMock: true,
+          elapsedSec: mx.elapsedSec,
+          newMockLabel: "🔄 Trộn đề mới",
+          secondaryBtnLabel: "⚙️ Chọn lại bài",
+          onReviewWrong: () => {
+            mx.reviewFilter = "wrong";
+            renderMixExamView(root);
+          },
+          onNewMock: () => startMixExamRun(root),
+          onSecondary: goBackSetup
+        });
+      };
+
+      const reopen1 = document.getElementById("mix-reopen-score-btn");
+      const reopen2 = document.getElementById("mix-score-top-btn");
+      if (reopen1) reopen1.addEventListener("click", openMixScore);
+      if (reopen2) reopen2.addEventListener("click", openMixScore);
+
+      const new1 = document.getElementById("mix-reshuffle-new-btn");
+      const new2 = document.getElementById("mix-new-top-btn");
+      if (new1) new1.addEventListener("click", () => startMixExamRun(root));
+      if (new2) new2.addEventListener("click", () => startMixExamRun(root));
+
+      root.querySelectorAll(".chip-filter[data-mix-rfilter]").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          mx.reviewFilter = chip.getAttribute("data-mix-rfilter");
+          renderMixExamView(root);
+        });
+      });
+
+      // Bind manual explanation toggle on right questions (repeatable toggle)
+      function bindMixExpToggle(slotEl, uid) {
+        const tBtn = slotEl.querySelector(".q-explain-toggle-btn[data-mix-toggle-exp]");
+        if (!tBtn) return;
+        tBtn.addEventListener("click", () => {
+          mx.expandedExplain[uid] = !mx.expandedExplain[uid];
+          const item = mx.items.find((x) => x.uid === uid);
+          if (!item) return;
+          if (mx.expandedExplain[uid]) {
+            slotEl.innerHTML = renderExplanationBox(item, mx.answers[uid], false, false);
+          } else {
+            slotEl.innerHTML = `
+              <div class="q-explain-toggle-row">
+                <button type="button" class="q-explain-toggle-btn" data-mix-toggle-exp="${uid}">
+                  💡 Xem giải thích &amp; trích dẫn sách
+                </button>
+              </div>
+            `;
+            bindMixExpToggle(slotEl, uid);
+          }
+        });
+      }
+      root.querySelectorAll(".q-explain-slot[data-mix-exp-slot]").forEach((slotEl) => {
+        bindMixExpToggle(slotEl, slotEl.getAttribute("data-mix-exp-slot"));
+      });
+    }
+  }
+
+  function startMixExamRun(root) {
+    const mx = state.mixExam;
+    const picked = buildMixExamQuestions(mx.selectedLessonIds, mx.mode, mx.recentUids);
+    if (!picked.length) {
+      showToast("Không có câu hỏi nào trong các bài đã chọn.");
+      return;
+    }
+    mx.items = picked;
+    mx.answers = {};
+    mx.expandedExplain = {};
+    mx.reviewFilter = "all";
+    mx.startedAt = Date.now();
+    mx.elapsedSec = 0;
+    mx.phase = "taking";
+    const clinCnt = picked.filter((x) => x.tag === "case" || x.tag === "clinical").length;
+    const hardCnt = picked.filter((x) => x.diff === "hard").length;
+    showToast(
+      mx.mode === "final"
+        ? `Đã tạo đề Kết thúc HP (${picked.length} câu • ${clinCnt} lâm sàng, ${hardCnt} câu khó)!`
+        : `Đã tạo đề Giữa HP (${picked.length} câu • ${clinCnt} lâm sàng, mức trung bình)!`
+    );
+    renderMixExamView(root);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function finalizeMixExamSubmission(root, modeTitle) {
+    const mx = state.mixExam;
+    stopMixTimer();
+    mx.elapsedSec = Math.floor((Date.now() - mx.startedAt) / 1000);
+    mx.phase = "submitted";
+    mx.reviewFilter = "all";
+
+    // Record wrong selections into persistent wrongBank so user can review them in "Làm lại quiz sai"
+    mx.items.forEach((it) => {
+      const picked = mx.answers[it.uid];
+      if (picked !== undefined && picked !== it.ans) {
+        recordWrongAnswer(it.uid, picked);
+      }
+    });
+
+    renderMixExamView(root);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+
+    const st = computeQuizStats(mx.items, mx.answers);
+    openQuizResultModal(modeTitle, st, {
+      isMock: true,
+      canNewMock: true,
+      elapsedSec: mx.elapsedSec,
+      newMockLabel: "🔄 Trộn đề mới",
+      secondaryBtnLabel: "⚙️ Chọn lại bài",
+      onReviewWrong: () => {
+        mx.reviewFilter = "wrong";
+        renderMixExamView(root);
+      },
+      onNewMock: () => startMixExamRun(root),
+      onSecondary: () => {
+        mx.phase = "setup";
+        renderMixExamView(root);
+      }
+    });
   }
 
   function renderExamSet(root, setId, subTab) {
@@ -2696,20 +3654,27 @@
   function openQuizResultModal(title, stats, actions) {
     if (!quizResultModal || !quizResultBody) return;
     const isComplete = stats.answered >= stats.total && stats.total > 0;
-    const mainScore = isComplete ? stats.score10Total : stats.score10Answered;
+    const isSubmittedExam = Boolean(actions && typeof actions.elapsedSec === "number");
+    const mainScore = isComplete || isSubmittedExam ? stats.score10Total : stats.score10Answered;
     const grade = getGradeInfo(mainScore);
     const pctFill = Math.max(0, Math.min(100, (mainScore / 10) * 100));
 
-    quizResultEyebrow.textContent = isComplete
-      ? "HOÀN THÀNH BÀI LÀM • THANG ĐIỂM 10"
-      : `CHẤM ĐIỂM TẠM THỜI (${stats.answered}/${stats.total} CÂU ĐÃ LÀM) • THANG ĐIỂM 10`;
+    quizResultEyebrow.textContent = isSubmittedExam
+      ? `ĐÃ XÁC NHẬN NỘP BÀI • ⏱ ${formatDuration(actions.elapsedSec)} • THANG ĐIỂM 10`
+      : isComplete
+        ? "HOÀN THÀNH BÀI LÀM • THANG ĐIỂM 10"
+        : `CHẤM ĐIỂM TẠM THỜI (${stats.answered}/${stats.total} CÂU ĐÃ LÀM) • THANG ĐIỂM 10`;
     quizResultTitle.textContent = title;
 
-    const subScoreHtml = !isComplete
+    const subScoreHtml = isSubmittedExam && stats.unanswered > 0
       ? `<div class="result-subscore-note">
-           Điểm trên tính theo <strong>${stats.answered} câu đã trả lời</strong> (còn ${stats.unanswered} câu chưa làm; nếu quy đổi trên toàn bộ ${stats.total} câu của mục: <strong>${stats.score10Total.toFixed(2)} / 10</strong>).
+           Đã trả lời <strong>${stats.answered}/${stats.total} câu</strong> (bỏ trống ${stats.unanswered} câu — tính 0 điểm câu bỏ trống trên tổng ${stats.total} câu).
          </div>`
-      : "";
+      : !isComplete && !isSubmittedExam
+        ? `<div class="result-subscore-note">
+             Điểm trên tính theo <strong>${stats.answered} câu đã trả lời</strong> (còn ${stats.unanswered} câu chưa làm; nếu quy đổi trên toàn bộ ${stats.total} câu của mục: <strong>${stats.score10Total.toFixed(2)} / 10</strong>).
+           </div>`
+        : "";
 
     const breakdownHtml =
       stats.byLesson && stats.byLesson.length > 1
@@ -2778,13 +3743,18 @@
 
       <div class="result-actions">
         ${
-          stats.wrong > 0 && actions && actions.onReviewWrong
-            ? `<button type="button" class="action-btn" id="res-act-wrong">❌ Xem lại ${stats.wrong} câu sai</button>`
+          (stats.wrong > 0 || (isSubmittedExam && stats.unanswered > 0)) && actions && actions.onReviewWrong
+            ? `<button type="button" class="action-btn" id="res-act-wrong">❌ Xem lại ${isSubmittedExam ? stats.wrong + stats.unanswered : stats.wrong} câu sai${isSubmittedExam && stats.unanswered > 0 ? "/bỏ trống" : ""}</button>`
             : ""
         }
         ${
           actions && actions.canNewMock && actions.onNewMock
-            ? `<button type="button" class="action-btn is-primary" id="res-act-newmock">🩺 Tạo đề lâm sàng mới</button>`
+            ? `<button type="button" class="action-btn is-primary" id="res-act-newmock">${escapeHtml(actions.newMockLabel || "🩺 Tạo đề lâm sàng mới")}</button>`
+            : ""
+        }
+        ${
+          actions && actions.onSecondary
+            ? `<button type="button" class="action-btn" id="res-act-secondary">${escapeHtml(actions.secondaryBtnLabel || "⚙️ Thiết lập lại")}</button>`
             : ""
         }
         ${
@@ -2792,7 +3762,7 @@
             ? `<button type="button" class="action-btn" id="res-act-reset">↺ Làm lại lượt này</button>`
             : ""
         }
-        <button type="button" class="action-btn" id="res-act-close">Xem lại bài làm</button>
+        <button type="button" class="action-btn" id="res-act-close">${isSubmittedExam ? "Xem toàn bộ đáp án" : "Xem lại bài làm"}</button>
       </div>
     `;
 
@@ -2810,6 +3780,13 @@
         actions.onNewMock();
       });
     }
+    const bSec = document.getElementById("res-act-secondary");
+    if (bSec && actions.onSecondary) {
+      bSec.addEventListener("click", () => {
+        closeQuizResultModal();
+        actions.onSecondary();
+      });
+    }
     const bReset = document.getElementById("res-act-reset");
     if (bReset && actions.onReset) {
       bReset.addEventListener("click", () => {
@@ -2821,6 +3798,47 @@
     if (bClose) bClose.addEventListener("click", closeQuizResultModal);
 
     quizResultModal.classList.remove("hidden");
+  }
+
+  // --------------------------------------------------------------------------
+  // Mix Exam Submit Confirmation Modal
+  // --------------------------------------------------------------------------
+  const mixConfirmModal = document.getElementById("mix-confirm-modal");
+  const mixConfirmBody = document.getElementById("mix-confirm-body");
+
+  function closeMixConfirmModal() {
+    if (mixConfirmModal) mixConfirmModal.classList.add("hidden");
+  }
+
+  function openMixConfirmModal(answered, total, blankCount, onConfirm) {
+    if (!mixConfirmModal || !mixConfirmBody) {
+      onConfirm();
+      return;
+    }
+    mixConfirmBody.innerHTML = `
+      <div class="confirm-stats-row">
+        <span class="confirm-stat-pill">✓ Đã chọn: ${answered}/${total} câu</span>
+        ${blankCount > 0 ? `<span class="confirm-stat-pill is-warn">⚠️ Còn bỏ trống: ${blankCount} câu</span>` : `<span class="confirm-stat-pill" style="background:#dcfce7; color:#166534;">🎉 Đã hoàn thành 100%</span>`}
+      </div>
+      <p>
+        ${
+          blankCount > 0
+            ? `Bạn vẫn còn <strong>${blankCount} câu chưa chọn đáp án</strong> (các câu bỏ trống sẽ tính 0 điểm). Sau khi xác nhận nộp bài, hệ thống sẽ khóa bài làm, mở toàn bộ đáp án kèm giải thích sách và chấm điểm trên thang 10.`
+            : `Bạn đã chọn đủ <strong>${total}/${total} câu</strong>. Sau khi xác nhận nộp bài, hệ thống sẽ mở toàn bộ đáp án đúng/sai kèm giải thích trích dẫn sách và hiển thị bảng thống kê thang điểm 10.`
+        }
+      </p>
+      <div class="confirm-actions">
+        <button type="button" class="action-btn" id="mix-confirm-cancel">← Quay lại kiểm tra</button>
+        <button type="button" class="mix-submit-btn" id="mix-confirm-ok">✅ Xác nhận đã làm xong</button>
+      </div>
+    `;
+
+    document.getElementById("mix-confirm-cancel").addEventListener("click", closeMixConfirmModal);
+    document.getElementById("mix-confirm-ok").addEventListener("click", () => {
+      closeMixConfirmModal();
+      onConfirm();
+    });
+    mixConfirmModal.classList.remove("hidden");
   }
 
   // --------------------------------------------------------------------------
@@ -2885,6 +3903,14 @@
     });
   }
 
+  const closeMixConfirmBtn = document.getElementById("close-mix-confirm-btn");
+  if (closeMixConfirmBtn) closeMixConfirmBtn.addEventListener("click", closeMixConfirmModal);
+  if (mixConfirmModal) {
+    mixConfirmModal.addEventListener("click", (e) => {
+      if (e.target === mixConfirmModal) closeMixConfirmModal();
+    });
+  }
+
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -2894,6 +3920,7 @@
       progressModal.classList.add("hidden");
       infoModal.classList.add("hidden");
       closeQuizResultModal();
+      closeMixConfirmModal();
     }
   });
 

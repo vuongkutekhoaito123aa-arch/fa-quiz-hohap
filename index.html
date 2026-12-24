@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261224a" />
+  <link rel="stylesheet" href="styles.css?v=20261224b" />
 </head>
 <body>
   <!-- Top Navigation Bar (FA Quiz Style) -->
@@ -132,11 +132,25 @@
     </div>
   </div>
 
+  <!-- Mix Exam Submit Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="mix-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="mix-confirm-title">
+    <div class="modal-card confirm-modal-card">
+      <div class="info-modal-head">
+        <div>
+          <span class="modal-eyebrow">XÁC NHẬN NỘP BÀI THI THỬ</span>
+          <h2 id="mix-confirm-title">Bạn chắc chắn đã làm xong?</h2>
+        </div>
+        <button type="button" class="icon-close-btn" id="close-mix-confirm-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div id="mix-confirm-body" class="confirm-modal-body"></div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="data/hohap-data.js?v=20261224a"></script>
-  <script src="data/quiz-data.js?v=20261224a"></script>
-  <script src="app.js?v=20261224a"></script>
+  <script src="data/hohap-data.js?v=20261224b"></script>
+  <script src="data/quiz-data.js?v=20261224b"></script>
+  <script src="app.js?v=20261224b"></script>
 </body>
 </html>
