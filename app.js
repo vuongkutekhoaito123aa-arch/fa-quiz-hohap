@@ -1,19 +1,94 @@
 // ============================================================================
-// FA Quiz — Module Hô Hấp Application Logic
+// Web Trắc Nghiệm — Multi-Module Application Logic (Hô Hấp & Tiêu Hóa)
 // Features:
-//  - 7 Subfolders & 15 Lessons from E:\Hohap\Lý thuyết (Summary + PDF + Split)
-//  - 2,192 Filtered TBUMP MCQs (1,551 lesson + 641 review/exam) with Explanations & Textbook Citations
-//  - Persistent Wrong-Answer Bank (localStorage) + Dedicated "Làm lại quiz sai"
-//    inside EVERY section (Hô Hấp, every Subfolder, and every Lesson)
+//  - Unified Multi-Module Registry: Module Hô Hấp (15 files) & Module Tiêu Hóa (17 files)
+//  - Identical UI across modules: 7 Subfolders + Trộn đề thi thử (30/60 Q, Đề Leak, Lịch sử)
+//  - Persistent Wrong-Answer Bank & Per-Module Mix Exam History (localStorage)
 // ============================================================================
 
 (function () {
   "use strict";
 
-  const DATA = window.HOHAP_DATA;
-  const QUIZ = window.HOHAP_QUIZ || {};
-  const REVIEW_SETS = window.HOHAP_REVIEW_SETS || [];
-  const LEAK_QUIZ = window.HOHAP_LEAK_QUIZ || [];
+  const MODULES = {
+    hohap: {
+      id: "hohap",
+      name: "Hô Hấp",
+      fullName: "Module Hô Hấp",
+      school: "Y THÁI BÌNH",
+      eyebrow: "Y THÁI BÌNH • HOHAP / LÝ THUYẾT & QUIZ",
+      cardColor: "#3F69B8",
+      heroStyle: "",
+      icon: "lungs",
+      hash: "#hohap",
+      mixHash: "#mix-exam",
+      clinicalExamId: "clinical-mix",
+      data: window.HOHAP_DATA || { folders: [], lessons: [] },
+      quiz: window.HOHAP_QUIZ || {},
+      reviewSets: window.HOHAP_REVIEW_SETS || [],
+      leakQuiz: window.HOHAP_LEAK_QUIZ || [],
+      midtermIds: ["bai1", "bai2", "bai3", "bai4", "bai5", "bai6", "bai7", "bai8"],
+      midtermLabel: "📘 Giữa kỳ (Bài 1–8)",
+      secondIds: ["bai9", "bai10", "bai11", "bai12", "bai13", "bai14", "cdha-slides"],
+      secondLabel: "📕 Nửa sau (Bài 9–CĐHA)",
+      defaultFilterPlaceholder: "Lọc theo tên bài, thư mục, file (bai1.pdf...)",
+      leakSubtitle:
+        "Tổng hợp toàn bộ kiến thức &amp; câu hỏi trọng tâm từ <strong>56 tài liệu gốc</strong> trong <code>E:\\Hohap\\đề leak</code> (Pretest, đề GHP/KTHP, ghi chú &amp; ảnh chụp phòng thi), chuẩn hóa 4 đáp án A–B–C–D theo chuẩn trắc nghiệm y khoa và đối chiếu giáo trình."
+    },
+    tieuhoa: {
+      id: "tieuhoa",
+      name: "Tiêu Hóa",
+      fullName: "Module Tiêu Hóa",
+      school: "Y THÁI BÌNH",
+      eyebrow: "Y THÁI BÌNH • TIEU HOA / LÝ THUYẾT & QUIZ",
+      cardColor: "#0F8B8D",
+      heroStyle: "",
+      icon: "stomach",
+      hash: "#tieuhoa",
+      mixHash: "#mix-exam-tieuhoa",
+      clinicalExamId: "clinical-mix-tieuhoa",
+      data: window.TIEUHOA_DATA || { folders: [], lessons: [] },
+      quiz: window.TIEUHOA_QUIZ || {},
+      reviewSets: window.TIEUHOA_REVIEW_SETS || [],
+      leakQuiz: window.TIEUHOA_LEAK_QUIZ || [],
+      midtermIds: ["th01", "th02", "th03", "th04", "th05", "th06", "th07", "th08"],
+      midtermLabel: "📘 Nửa đầu (Bài 1–8)",
+      secondIds: ["th09", "th10", "th11", "th12", "th13", "th14", "th15", "th16", "th17"],
+      secondLabel: "📕 Nửa sau (Bài 9–17)",
+      defaultFilterPlaceholder: "Lọc theo tên bài, thư mục, file (HÓA SINH GAN.pdf, CHI1.pdf...)",
+      leakSubtitle:
+        "Khu vực <strong>Làm đề leak</strong> dành riêng cho <strong>Module Tiêu Hóa</strong>. Khi bổ sung các file đề leak / Pretest của môn Tiêu Hóa, toàn bộ câu hỏi chuẩn hóa A–B–C–D sẽ tự động sẵn sàng tại đây."
+    }
+  };
+  const MODULE_ORDER = ["hohap", "tieuhoa"];
+
+  function getModule(modId) {
+    return MODULES[modId] || MODULES.hohap;
+  }
+
+  function createMixExamState() {
+    return {
+      subTab: "mix", // "mix" | "leak" | "history"
+      phase: "setup", // "setup" | "taking" | "submitted" | "leak-practice"
+      examKind: "mix", // "mix" | "leak" | "retry_weak"
+      examTitle: "",
+      mode: "midterm", // "midterm" (30 câu - độ khó trung bình) | "final" (60 câu - độ khó cao)
+      selectedLessonIds: new Set(),
+      items: [],
+      answers: {},
+      expandedExplain: {},
+      reviewFilter: "all", // "all" | "wrong" | "correct"
+      startedAt: 0,
+      elapsedSec: 0,
+      recentUids: new Set(),
+      leakPracticeMode: "exam", // "exam" | "practice"
+      leakCount: 30, // 30 | 60 | 0
+      leakSelectedTopics: new Set(),
+      leakTopicsInitialized: false,
+      recentLeakUids: new Set(),
+      expandedHistoryIds: {}
+    };
+  }
+
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
@@ -43,8 +118,9 @@
   }
 
   const state = {
-    hohapTab: "folders", // "folders" | "all" | "retry"
-    hohapQuery: "",
+    activeModuleId: "hohap",
+    moduleTab: { hohap: "folders", tieuhoa: "folders" },
+    moduleQuery: { hohap: "", tieuhoa: "" },
     folderTab: "lessons", // "lessons" | "quiz" | "retry"
     readerMode: "summary", // "summary" | "pdf" | "split" | "quiz" | "retry"
     darkReader: false,
@@ -55,28 +131,9 @@
     wrongBank: loadAndMigrateWrongBank(),
     mixHistory: loadJson(STORAGE_MIX_HISTORY_KEY, []),
     quizSessions: {},
-    mixExam: {
-      subTab: "mix", // "mix" | "leak" | "history"
-      phase: "setup", // "setup" | "taking" | "submitted" | "leak-practice"
-      examKind: "mix", // "mix" | "leak" | "retry_weak"
-      examTitle: "",
-      mode: "midterm", // "midterm" (30 câu - độ khó trung bình) | "final" (60 câu - độ khó cao)
-      selectedLessonIds: new Set(),
-      items: [],
-      answers: {},
-      expandedExplain: {},
-      reviewFilter: "all", // "all" | "wrong" | "correct"
-      startedAt: 0,
-      elapsedSec: 0,
-      recentUids: new Set(),
-      // Leak Exam sub-state
-      leakPracticeMode: "exam", // "exam" (ẩn đáp án tới khi nộp) | "practice" (giải thích ngay)
-      leakCount: 30, // 30 | 60 | 0 (toàn bộ)
-      leakSelectedTopics: new Set(),
-      leakTopicsInitialized: false,
-      recentLeakUids: new Set(),
-      // History UI state
-      expandedHistoryIds: {}
+    mixExamByModule: {
+      hohap: createMixExamState(),
+      tieuhoa: createMixExamState()
     }
   };
   let mixTimerInterval = null;
@@ -158,15 +215,16 @@
     return getFolderQuiz(folder).filter((q) => Boolean(state.wrongBank[q.uid]));
   }
 
-  function getWrongQuestionsAll() {
+  function getWrongQuestionsForModule(modId) {
+    const mod = getModule(modId);
     const all = [];
-    getSortedAllLessons().forEach((l) => {
+    getSortedModuleLessons(mod.id).forEach((l) => {
       all.push(...getWrongQuestionsForLesson(l.id));
     });
-    REVIEW_SETS.forEach((st) => {
+    mod.reviewSets.forEach((st) => {
       all.push(...getWrongQuestionsForReviewSet(st.id));
     });
-    all.push(...getWrongQuestionsForLeak());
+    all.push(...getWrongQuestionsForLeak(mod.id));
     // Sort most-missed / most-recent first
     all.sort((a, b) => {
       const wa = state.wrongBank[a.uid] || { count: 0, updatedAt: 0 };
@@ -175,6 +233,10 @@
       return wb.updatedAt - wa.updatedAt;
     });
     return all;
+  }
+
+  function getWrongQuestionsAll() {
+    return getWrongQuestionsForModule(state.activeModuleId || "hohap");
   }
 
   function toggleLessonDone(lessonId) {
@@ -192,24 +254,37 @@
   function updateTopBadges() {
     const badge = document.getElementById("nav-progress-badge");
     if (badge) {
-      badge.textContent = `${state.completed.size}/${DATA.lessons.length}`;
+      const totalAll = getAllLessonsAllModules().length;
+      badge.textContent = `${state.completed.size}/${totalAll}`;
     }
     const wrongCount = getWrongCountAll();
     const wBadge = document.getElementById("nav-wrong-badge");
     const wPill = document.getElementById("nav-wrong-pill");
     if (wBadge) wBadge.textContent = String(wrongCount);
-    if (wPill) wPill.classList.toggle("is-zero", wrongCount === 0);
+    if (wPill) {
+      wPill.classList.toggle("is-zero", wrongCount === 0);
+      const curMod = getModule(state.activeModuleId || "hohap");
+      const curWrong = getWrongQuestionsForModule(curMod.id).length;
+      if (curWrong > 0 || wrongCount === 0) {
+        wPill.setAttribute("href", `${curMod.hash}/retry`);
+      } else {
+        const other = MODULE_ORDER.find((mid) => getWrongQuestionsForModule(mid).length > 0) || curMod.id;
+        wPill.setAttribute("href", `${getModule(other).hash}/retry`);
+      }
+    }
   }
 
   // --------------------------------------------------------------------------
-  // Quiz Data Helpers
+  // Quiz Data Helpers (Multi-Module Aware)
   // --------------------------------------------------------------------------
   function getLessonQuiz(lessonId) {
-    const raw = QUIZ[lessonId] || [];
+    const mod = getLessonModule(lessonId);
+    const raw = (mod.quiz && mod.quiz[lessonId]) || [];
     const lesson = getLessonById(lessonId);
     return raw.map((item, idx) => ({
       uid: `${lessonId}_${idx}`,
       lessonId,
+      moduleId: mod.id,
       lessonCode: lesson ? lesson.code : lessonId,
       q: item.q,
       opts: item.opts,
@@ -234,30 +309,45 @@
     return list;
   }
 
-  function getAllLessonQuiz() {
+  function getAllLessonQuiz(modId) {
     const list = [];
-    getSortedAllLessons().forEach((l) => {
+    getSortedModuleLessons(modId || "hohap").forEach((l) => {
       list.push(...getLessonQuiz(l.id));
     });
     return list;
   }
 
-  function getTotalQuizCount() {
-    const lessonTotal = DATA.lessons.reduce((sum, l) => sum + ((QUIZ[l.id] || []).length), 0);
-    const reviewTotal = REVIEW_SETS.reduce((sum, st) => sum + ((st.items || []).length), 0);
+  function getModuleQuizCount(modId) {
+    const mod = getModule(modId);
+    const lessonTotal = mod.data.lessons.reduce((sum, l) => sum + ((mod.quiz[l.id] || []).length), 0);
+    const reviewTotal = mod.reviewSets.reduce((sum, st) => sum + ((st.items || []).length), 0);
     return lessonTotal + reviewTotal;
   }
 
   function getReviewSetById(setId) {
-    return REVIEW_SETS.find((st) => st.id === setId);
+    for (const mid of MODULE_ORDER) {
+      const found = MODULES[mid].reviewSets.find((st) => st.id === setId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function getReviewSetModule(setId) {
+    for (const mid of MODULE_ORDER) {
+      if (MODULES[mid].reviewSets.some((st) => st.id === setId)) return MODULES[mid];
+    }
+    return MODULES.hohap;
   }
 
   function getReviewSetQuiz(setId) {
     const st = getReviewSetById(setId);
     if (!st) return [];
+    const mod = getReviewSetModule(setId);
+    const fallbackLid = (mod.data.lessons[0] && mod.data.lessons[0].id) || "bai1";
     return (st.items || []).map((item, idx) => ({
       uid: `exam_${setId}_${idx}`,
-      lessonId: item.refLid || "bai1",
+      lessonId: item.refLid || fallbackLid,
+      moduleId: mod.id,
       lessonCode: st.title,
       q: item.q,
       opts: item.opts,
@@ -266,7 +356,7 @@
       exp: item.exp || "",
       quote: item.quote || "",
       ref: item.ref || "",
-      refLid: item.refLid || "bai1",
+      refLid: item.refLid || fallbackLid,
       cs: typeof item.cs === "number" ? item.cs : 0,
       tag: item.tag || "core",
       ds: typeof item.ds === "number" ? item.ds : 25,
@@ -279,24 +369,27 @@
   }
 
   // --------------------------------------------------------------------------
-  // Leak Exam Bank & Mix Exam History Helpers
+  // Leak Exam Bank & Mix Exam History Helpers (Per Module)
   // --------------------------------------------------------------------------
-  function getLeakQuiz() {
-    return LEAK_QUIZ.map((item, idx) => {
+  function getLeakQuiz(modId) {
+    const mod = getModule(modId || "hohap");
+    const fallbackLid = (mod.data.lessons[0] && mod.data.lessons[0].id) || "bai1";
+    return mod.leakQuiz.map((item, idx) => {
       const lesson = getLessonById(item.lessonId);
       return {
-        uid: item.uid || `leak_${idx + 1}`,
-        lessonId: item.lessonId || "bai1",
+        uid: item.uid || `${mod.id}_leak_${idx + 1}`,
+        lessonId: item.lessonId || fallbackLid,
+        moduleId: mod.id,
         lessonCode: lesson ? lesson.code : item.topic || "Đề Leak",
         topic: item.topic || (lesson ? lesson.code : "Đề Leak"),
         q: item.q,
         opts: item.opts,
         ans: item.ans,
-        source: item.source || "E:\\Hohap\\đề leak",
+        source: item.source || `Đề leak ${mod.fullName}`,
         exp: item.exp || "",
         quote: item.quote || "",
         ref: item.ref || "",
-        refLid: item.lessonId || "bai1",
+        refLid: item.lessonId || fallbackLid,
         cs: item.tag === "case" ? 85 : item.tag === "clinical" ? 65 : 40,
         tag: item.tag || "core",
         ds: typeof item.ds === "number" ? item.ds : 52,
@@ -306,11 +399,11 @@
     });
   }
 
-  function getWrongQuestionsForLeak() {
-    return getLeakQuiz().filter((q) => Boolean(state.wrongBank[q.uid]));
+  function getWrongQuestionsForLeak(modId) {
+    return getLeakQuiz(modId).filter((q) => Boolean(state.wrongBank[q.uid]));
   }
 
-  function getLeakTopicsSummary() {
+  function getLeakTopicsSummary(modId) {
     const order = [
       "Phôi thai & Mô học",
       "Giải phẫu",
@@ -323,7 +416,7 @@
     ];
     const map = new Map();
     order.forEach((t) => map.set(t, 0));
-    getLeakQuiz().forEach((it) => {
+    getLeakQuiz(modId).forEach((it) => {
       map.set(it.topic, (map.get(it.topic) || 0) + 1);
     });
     return [...map.entries()]
@@ -331,16 +424,16 @@
       .map(([name, count]) => ({ name, count }));
   }
 
-  function ensureLeakTopicsInitialized() {
-    const mx = state.mixExam;
+  function ensureLeakTopicsInitialized(modId) {
+    const mx = state.mixExamByModule[modId];
     if (!mx.leakTopicsInitialized) {
-      getLeakTopicsSummary().forEach((t) => mx.leakSelectedTopics.add(t.name));
+      getLeakTopicsSummary(modId).forEach((t) => mx.leakSelectedTopics.add(t.name));
       mx.leakTopicsInitialized = true;
     }
   }
 
-  function buildLeakExamQuestions(selectedTopics, targetCount, recentSet) {
-    const all = getLeakQuiz().filter((it) => selectedTopics.has(it.topic));
+  function buildLeakExamQuestions(modId, selectedTopics, targetCount, recentSet) {
+    const all = getLeakQuiz(modId).filter((it) => selectedTopics.has(it.topic));
     if (!all.length) return [];
     const count = targetCount && targetCount > 0 ? Math.min(targetCount, all.length) : all.length;
     const recent = recentSet instanceof Set ? recentSet : new Set();
@@ -397,9 +490,14 @@
     return picked;
   }
 
+  function getModuleMixHistory(modId) {
+    const targetMod = modId || "hohap";
+    return state.mixHistory.filter((r) => (r.moduleId || "hohap") === targetMod);
+  }
+
   function saveMixHistory() {
     try {
-      localStorage.setItem(STORAGE_MIX_HISTORY_KEY, JSON.stringify(state.mixHistory.slice(0, 50)));
+      localStorage.setItem(STORAGE_MIX_HISTORY_KEY, JSON.stringify(state.mixHistory.slice(0, 80)));
     } catch {
       // Ignore storage issues
     }
@@ -407,8 +505,8 @@
 
   function addMixHistoryRecord(record) {
     state.mixHistory.unshift(record);
-    if (state.mixHistory.length > 50) {
-      state.mixHistory = state.mixHistory.slice(0, 50);
+    if (state.mixHistory.length > 80) {
+      state.mixHistory = state.mixHistory.slice(0, 80);
     }
     saveMixHistory();
   }
@@ -418,8 +516,9 @@
     saveMixHistory();
   }
 
-  function clearAllMixHistory() {
-    state.mixHistory = [];
+  function clearModuleMixHistory(modId) {
+    const targetMod = modId || "hohap";
+    state.mixHistory = state.mixHistory.filter((r) => (r.moduleId || "hohap") !== targetMod);
     saveMixHistory();
   }
 
@@ -437,11 +536,11 @@
     }
   }
 
-  function computeWeakLessonHistoryStats() {
+  function computeWeakLessonHistoryStats(modId) {
     const map = new Map();
     const missedByUid = new Map();
 
-    state.mixHistory.forEach((rec) => {
+    getModuleMixHistory(modId).forEach((rec) => {
       (rec.lessonStats || []).forEach((ls) => {
         const lid = ls.lessonId || "other";
         const lObj = getLessonById(lid);
@@ -916,6 +1015,14 @@
         <path d="M48 40c-14 0-28 14-31 37-2 16 3 31 16 31 11 0 19-6 21-15V50c0-6-2-10-6-10Z"/>
         <path d="M80 40c14 0 28 14 31 37 2 16-3 31-16 31-11 0-19-6-21-15V50c0-6 2-10 6-10Z"/>
       </svg>`,
+    stomach: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M54 16v18c0 6-3 10-8 12"/>
+        <path d="M66 16v15c0 8 4 12 11 11 16-2 27 11 27 29 0 22-17 38-41 38-18 0-30-9-34-21-3-9-9-11-15-9"/>
+        <path d="M46 46c-12 5-19 16-19 30 0 7 2 12 4 17"/>
+        <path d="M56 62c6-4 15-4 21 2 5 5 6 14 1 20-5 6-15 8-23 5"/>
+        <path d="M22 93c-4 4-6 10-4 17"/>
+      </svg>`,
     parasite: `
       <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
         <path d="M45 34c9-10 24-12 31-5 6 6 2 16-7 22-8 5-16 14-14 28 2 13 11 20 19 26 7 5 4 14-4 14-12 0-27-14-30-35-3-19 2-38 5-50Z"/>
@@ -1019,19 +1126,49 @@
   };
 
   function getFolderById(folderId) {
-    return DATA.folders.find((f) => f.id === folderId);
+    for (const mid of MODULE_ORDER) {
+      const found = MODULES[mid].data.folders.find((f) => f.id === folderId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function getFolderModule(folderId) {
+    for (const mid of MODULE_ORDER) {
+      if (MODULES[mid].data.folders.some((f) => f.id === folderId)) return MODULES[mid];
+    }
+    return MODULES.hohap;
   }
 
   function getLessonById(lessonId) {
-    return DATA.lessons.find((l) => l.id === lessonId);
+    for (const mid of MODULE_ORDER) {
+      const found = MODULES[mid].data.lessons.find((l) => l.id === lessonId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function getLessonModule(lessonId) {
+    for (const mid of MODULE_ORDER) {
+      if (MODULES[mid].data.lessons.some((l) => l.id === lessonId)) return MODULES[mid];
+    }
+    return MODULES.hohap;
   }
 
   function getLessonsInFolder(folder) {
     return folder.lessonIds.map(getLessonById).filter(Boolean);
   }
 
-  function getSortedAllLessons() {
-    return [...DATA.lessons].sort((a, b) => a.order - b.order);
+  function getSortedModuleLessons(modId) {
+    return [...getModule(modId).data.lessons].sort((a, b) => a.order - b.order);
+  }
+
+  function getAllLessonsAllModules() {
+    const out = [];
+    MODULE_ORDER.forEach((mid) => {
+      out.push(...getSortedModuleLessons(mid));
+    });
+    return out;
   }
 
   // --------------------------------------------------------------------------
@@ -1042,10 +1179,16 @@
     const parts = hash.split("/").filter(Boolean);
     if (!parts.length || parts[0] === "home") return { view: "home" };
     if (parts[0] === "hohap") {
-      return { view: "hohap", sub: parts[1] || null };
+      return { view: "module", modId: "hohap", sub: parts[1] || null };
+    }
+    if (parts[0] === "tieuhoa") {
+      return { view: "module", modId: "tieuhoa", sub: parts[1] || null };
     }
     if (parts[0] === "mix-exam") {
-      return { view: "mix-exam", sub: parts[1] || null };
+      return { view: "mix-exam", modId: "hohap", sub: parts[1] || null };
+    }
+    if (parts[0] === "mix-exam-tieuhoa") {
+      return { view: "mix-exam", modId: "tieuhoa", sub: parts[1] || null };
     }
     if (parts[0] === "exam" && parts[1]) {
       return { view: "exam", id: parts[1], sub: parts[2] || "quiz" };
@@ -1074,10 +1217,26 @@
     const root = document.getElementById("app-root");
     const route = parseRoute();
 
-    const navHohap = document.getElementById("nav-hohap");
-    if (navHohap) {
-      navHohap.classList.toggle("active", route.view !== "home");
+    // Resolve active module for topbar highlight & wrong pill link
+    if (route.view === "module" || route.view === "mix-exam") {
+      state.activeModuleId = route.modId;
+    } else if (route.view === "folder") {
+      state.activeModuleId = getFolderModule(route.id).id;
+    } else if (route.view === "lesson") {
+      state.activeModuleId = getLessonModule(route.id).id;
+    } else if (route.view === "exam") {
+      state.activeModuleId = route.id === "clinical-mix-tieuhoa" ? "tieuhoa" : getReviewSetModule(route.id).id;
     }
+
+    const navHohap = document.getElementById("nav-hohap");
+    const navTieuhoa = document.getElementById("nav-tieuhoa");
+    if (navHohap) {
+      navHohap.classList.toggle("active", route.view !== "home" && state.activeModuleId === "hohap");
+    }
+    if (navTieuhoa) {
+      navTieuhoa.classList.toggle("active", route.view !== "home" && state.activeModuleId === "tieuhoa");
+    }
+    updateTopBadges();
 
     if (route.view !== "mix-exam") {
       stopMixTimer();
@@ -1085,33 +1244,37 @@
 
     if (route.view === "home") {
       renderHome(root);
-    } else if (route.view === "hohap") {
-      if (route.sub === "retry") state.hohapTab = "retry";
-      else if (route.sub === "exams") state.hohapTab = "exams";
-      else if (route.sub === "all") state.hohapTab = "all";
-      else if ((state.hohapTab === "retry" || state.hohapTab === "exams") && !route.sub) state.hohapTab = "folders";
-      renderHohap(root);
+    } else if (route.view === "module") {
+      const mid = route.modId;
+      if (route.sub === "retry") state.moduleTab[mid] = "retry";
+      else if (route.sub === "exams") state.moduleTab[mid] = "exams";
+      else if (route.sub === "all") state.moduleTab[mid] = "all";
+      else if ((state.moduleTab[mid] === "retry" || state.moduleTab[mid] === "exams") && !route.sub) {
+        state.moduleTab[mid] = "folders";
+      }
+      renderModuleView(root, mid);
     } else if (route.view === "mix-exam") {
+      const mx = state.mixExamByModule[route.modId];
       if (route.sub === "leak") {
-        state.mixExam.subTab = "leak";
-        if (state.mixExam.phase === "taking" || state.mixExam.phase === "submitted") {
+        mx.subTab = "leak";
+        if (mx.phase === "taking" || mx.phase === "submitted") {
           stopMixTimer();
-          state.mixExam.phase = "setup";
+          mx.phase = "setup";
         }
       } else if (route.sub === "history") {
-        state.mixExam.subTab = "history";
-        if (state.mixExam.phase !== "setup") {
+        mx.subTab = "history";
+        if (mx.phase !== "setup") {
           stopMixTimer();
-          state.mixExam.phase = "setup";
+          mx.phase = "setup";
         }
       } else if (route.sub === "mix") {
-        state.mixExam.subTab = "mix";
-        if (state.mixExam.phase !== "setup") {
+        mx.subTab = "mix";
+        if (mx.phase !== "setup") {
           stopMixTimer();
-          state.mixExam.phase = "setup";
+          mx.phase = "setup";
         }
       }
-      renderMixExamView(root);
+      renderMixExamView(root, route.modId);
     } else if (route.view === "exam") {
       renderExamSet(root, route.id, route.sub);
     } else if (route.view === "folder") {
@@ -1131,62 +1294,46 @@
   }
 
   function renderHome(root) {
-    const totalQuiz = getTotalQuizCount();
-    const wrongAll = getWrongCountAll();
+    const cardsHtml = MODULE_ORDER.map((mid) => {
+      const mod = getModule(mid);
+      const lessons = mod.data.lessons || [];
+      const folders = mod.data.folders || [];
+      const totalQuiz = getModuleQuizCount(mid);
+      const wrongMod = getWrongQuestionsForModule(mid).length;
+      const doneCount = lessons.filter((l) => state.completed.has(l.id)).length;
 
-    const cardsHtml = DATA.homeSubjects
-      .map((subj) => {
-        const isLive = subj.available;
-        const doneCount = state.completed.size;
-        let footerLabel = subj.footerText;
-        if (subj.id === "hohap") {
-          if (wrongAll > 0) {
-            footerLabel = `${totalQuiz} câu Quiz • 🔁 ${wrongAll} câu sai →`;
-          } else if (doneCount > 0) {
-            footerLabel = `Đã học ${doneCount}/${DATA.lessons.length} • ${totalQuiz} câu Quiz →`;
-          } else {
-            footerLabel = `7 thư mục • ${totalQuiz} câu Trắc nghiệm →`;
-          }
-        }
+      let footerLabel = `${folders.length} thư mục • ${totalQuiz} câu Trắc nghiệm →`;
+      if (wrongMod > 0) {
+        footerLabel = `${totalQuiz} câu Quiz • 🔁 ${wrongMod} câu sai →`;
+      } else if (doneCount > 0) {
+        footerLabel = `Đã học ${doneCount}/${lessons.length} • ${totalQuiz} câu Quiz →`;
+      }
 
-        return `
-          <article
-            class="subject-card ${isLive ? "is-featured" : "is-soon"}"
-            style="background-color: ${subj.color};"
-            data-subject-id="${subj.id}"
-            tabindex="0"
-            role="button"
-            aria-label="${subj.title} — ${subj.school}"
-          >
-            ${
-              isLive
-                ? `<span class="card-badge-live"><span class="live-dot"></span>${subj.badge} + Quiz</span>`
-                : ""
-            }
-            <div class="subject-school">${subj.school}</div>
-            <h2 class="subject-title">${subj.title}</h2>
-            <div class="subject-icon" aria-hidden="true">${ICONS[subj.icon] || ICONS.lungs}</div>
-            <div class="subject-footer-pill">${footerLabel}</div>
-          </article>
-        `;
-      })
-      .join("");
+      return `
+        <article
+          class="subject-card is-featured"
+          style="background-color: ${mod.cardColor};"
+          data-subject-id="${mod.id}"
+          tabindex="0"
+          role="button"
+          aria-label="${mod.name} — ${mod.school}"
+        >
+          <span class="card-badge-live"><span class="live-dot"></span>${lessons.length} tài liệu + Quiz</span>
+          <div class="subject-school">${mod.school}</div>
+          <h2 class="subject-title">${mod.name}</h2>
+          <div class="subject-icon" aria-hidden="true">${ICONS[mod.icon] || ICONS.lungs}</div>
+          <div class="subject-footer-pill">${footerLabel}</div>
+        </article>
+      `;
+    }).join("");
 
-    const singleCls = DATA.homeSubjects.length === 1 ? " single-card" : "";
-    root.innerHTML = `<section class="subject-grid${singleCls}" aria-label="Danh sách môn học">${cardsHtml}</section>`;
+    const gridModCls = MODULE_ORDER.length === 1 ? " single-card" : MODULE_ORDER.length === 2 ? " two-cards" : "";
+    root.innerHTML = `<section class="subject-grid${gridModCls}" aria-label="Danh sách môn học">${cardsHtml}</section>`;
 
     root.querySelectorAll(".subject-card").forEach((card) => {
       const handler = () => {
         const id = card.getAttribute("data-subject-id");
-        if (id === "hohap") {
-          navigate("#hohap");
-        } else {
-          showToast(
-            "Mục này đang là giao diện minh họa. Chọn mục Hô Hấp để xem 15 bài Lý thuyết & 2.192 câu Trắc nghiệm!",
-            "Mở Hô Hấp",
-            () => navigate("#hohap")
-          );
-        }
+        navigate(getModule(id).hash);
       };
       card.addEventListener("click", handler);
       card.addEventListener("keydown", (e) => {
@@ -1198,28 +1345,35 @@
     });
   }
 
-  function renderHohap(root) {
-    const totalLessons = DATA.lessons.length;
-    const totalFolders = DATA.folders.length;
-    const totalQuiz = getTotalQuizCount();
-    const wrongList = getWrongQuestionsAll();
-    const doneCount = state.completed.size;
-    const q = state.hohapQuery.trim().toLowerCase();
+  function renderModuleView(root, modId) {
+    const mod = getModule(modId);
+    const activeTab = state.moduleTab[mod.id] || "folders";
+    const queryStr = state.moduleQuery[mod.id] || "";
+    const lessonsAll = mod.data.lessons || [];
+    const foldersAll = mod.data.folders || [];
+    const totalLessons = lessonsAll.length;
+    const totalFolders = foldersAll.length;
+    const totalQuiz = getModuleQuizCount(mod.id);
+    const wrongList = getWrongQuestionsForModule(mod.id);
+    const doneCount = lessonsAll.filter((l) => state.completed.has(l.id)).length;
+    const examTabCount = mod.reviewSets.length > 0 ? mod.reviewSets.length : 1;
+    const modHistCount = getModuleMixHistory(mod.id).length;
+    const q = queryStr.trim().toLowerCase();
 
     root.innerHTML = `
       <nav class="breadcrumb" aria-label="Breadcrumb">
         <a href="#home">Trang chủ</a>
         <span class="breadcrumb-sep">/</span>
-        <span class="breadcrumb-current">Hô Hấp</span>
+        <span class="breadcrumb-current">${escapeHtml(mod.name)}</span>
       </nav>
 
-      <section class="module-hero">
+      <section class="module-hero"${mod.heroStyle ? ` style="background:${mod.heroStyle};"` : ""}>
         <div class="module-hero-left">
-          <div class="module-hero-icon" aria-hidden="true">${ICONS.lungs}</div>
+          <div class="module-hero-icon" aria-hidden="true">${ICONS[mod.icon] || ICONS.lungs}</div>
           <div>
-            <span class="module-eyebrow">Y THÁI BÌNH • HOHAP / LÝ THUYẾT &amp; QUIZ</span>
-            <h1>Module Hô Hấp</h1>
-            <p>Tổng hợp <strong>15 tài liệu Lý thuyết</strong> và <strong>${totalQuiz.toLocaleString("vi-VN")} câu Trắc nghiệm đã lọc</strong>. Chọn sai sẽ tự động hiện <strong>giải thích + trích dẫn sách giáo trình</strong> và lưu vào mục <strong>Làm lại quiz sai</strong> ở mọi phân môn &amp; bài học.</p>
+            <span class="module-eyebrow">${mod.eyebrow}</span>
+            <h1>${escapeHtml(mod.fullName)}</h1>
+            <p>Tổng hợp <strong>${totalLessons} tài liệu Lý thuyết</strong> và <strong>${totalQuiz.toLocaleString("vi-VN")} câu Trắc nghiệm chuẩn hóa</strong>. Chọn sai sẽ tự động hiện <strong>giải thích + trích dẫn sách giáo trình</strong> và lưu vào mục <strong>Làm lại quiz sai</strong> ở mọi phân môn &amp; bài học.</p>
           </div>
         </div>
         <div class="module-hero-stats">
@@ -1244,22 +1398,22 @@
 
       <div class="hohap-toolbar">
         <div class="segmented-control" role="tablist" aria-label="Chế độ hiển thị">
-          <button type="button" class="seg-btn ${state.hohapTab === "folders" ? "active" : ""}" data-tab="folders">
+          <button type="button" class="seg-btn ${activeTab === "folders" ? "active" : ""}" data-tab="folders">
             📁 Thư mục con (${totalFolders + 1})
           </button>
-          <button type="button" class="seg-btn ${state.hohapTab === "all" ? "active" : ""}" data-tab="all">
+          <button type="button" class="seg-btn ${activeTab === "all" ? "active" : ""}" data-tab="all">
             📄 Tất cả bài học (${totalLessons})
           </button>
-          <button type="button" class="seg-btn ${state.hohapTab === "exams" ? "active" : ""}" data-tab="exams">
-            📝 Đề ôn tập (${REVIEW_SETS.length})
+          <button type="button" class="seg-btn ${activeTab === "exams" ? "active" : ""}" data-tab="exams">
+            📝 Đề ôn tập (${examTabCount})
           </button>
-          <button type="button" class="seg-btn is-retry-tab ${state.hohapTab === "retry" ? "active" : ""}" data-tab="retry">
+          <button type="button" class="seg-btn is-retry-tab ${activeTab === "retry" ? "active" : ""}" data-tab="retry">
             🔁 Làm lại quiz sai (${wrongList.length})
           </button>
         </div>
 
         ${
-          state.hohapTab !== "retry"
+          activeTab !== "retry"
             ? `
           <div class="inline-search-box">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1269,8 +1423,8 @@
             <input
               type="text"
               id="hohap-filter-input"
-              placeholder="Lọc theo tên bài, thư mục, file (bai1.pdf...)"
-              value="${escapeHtml(state.hohapQuery)}"
+              placeholder="${escapeHtml(mod.defaultFilterPlaceholder)}"
+              value="${escapeHtml(queryStr)}"
             />
           </div>
         `
@@ -1284,20 +1438,20 @@
     root.querySelectorAll(".seg-btn[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const t = btn.getAttribute("data-tab");
-        state.hohapTab = t;
-        if (t === "retry") navigate("#hohap/retry");
-        else if (t === "exams") navigate("#hohap/exams");
-        else if (t === "all") navigate("#hohap/all");
-        else navigate("#hohap");
+        state.moduleTab[mod.id] = t;
+        if (t === "retry") navigate(`${mod.hash}/retry`);
+        else if (t === "exams") navigate(`${mod.hash}/exams`);
+        else if (t === "all") navigate(`${mod.hash}/all`);
+        else navigate(mod.hash);
       });
     });
 
     const filterInput = document.getElementById("hohap-filter-input");
     if (filterInput) {
       filterInput.addEventListener("input", (e) => {
-        state.hohapQuery = e.target.value;
+        state.moduleQuery[mod.id] = e.target.value;
         const pos = filterInput.selectionStart;
-        renderHohap(root);
+        renderModuleView(root, mod.id);
         const refreshed = document.getElementById("hohap-filter-input");
         if (refreshed) {
           refreshed.focus();
@@ -1307,14 +1461,19 @@
     }
 
     const slot = document.getElementById("hohap-body-slot");
+    const firstFolderId = (foldersAll[0] && foldersAll[0].id) || "giai-phau-mo-phoi";
 
-    if (state.hohapTab === "retry") {
+    if (activeTab === "retry") {
       renderRetryWorkspace(slot, {
-        scopeKey: "retry:hohap",
-        scopeTitle: "Toàn bộ Module Hô Hấp",
-        getFreshWrong: () => getWrongQuestionsAll(),
-        fallbackQuizHash: "#folder/giai-phau-mo-phoi/quiz",
-        lessonFilters: getSortedAllLessons()
+        scopeKey: `retry:${mod.id}`,
+        scopeTitle: `Toàn bộ ${mod.fullName}`,
+        getFreshWrong: () => getWrongQuestionsForModule(mod.id),
+        fallbackQuizHash: `#folder/${firstFolderId}/quiz`,
+        onWrongBankChange: () => {
+          const retryTab = document.querySelector('.seg-btn[data-tab="retry"]');
+          if (retryTab) retryTab.textContent = `🔁 Làm lại quiz sai (${getWrongQuestionsForModule(mod.id).length})`;
+        },
+        lessonFilters: getSortedModuleLessons(mod.id)
           .map((l) => ({ id: l.id, count: getWrongQuestionsForLesson(l.id).length, code: l.code }))
           .filter((x) => x.count > 0)
           .map((x) => ({ id: x.id, label: `${x.code} (${x.count})` }))
@@ -1322,26 +1481,26 @@
       return;
     }
 
-    if (state.hohapTab === "exams") {
-      const matchedSets = REVIEW_SETS.filter((st) => {
+    if (activeTab === "exams") {
+      const matchedSets = mod.reviewSets.filter((st) => {
         if (!q) return true;
         return st.title.toLowerCase().includes(q) || st.group.toLowerCase().includes(q);
       });
       const showClinicalFeatured =
-        !q || "đề thi thử lâm sàng tổng hợp hô hấp hay nhất".includes(q);
+        !q || `đề thi thử lâm sàng tổng hợp ${mod.name.toLowerCase()} hay nhất`.includes(q);
       const featuredCardHtml = showClinicalFeatured
         ? `
           <div class="exam-group-block">
             <h2 class="exam-group-heading">🩺 Đề chọn lọc câu hay &amp; có ý nghĩa lâm sàng nhất</h2>
             <div class="exam-set-grid">
-              <article class="exam-set-card is-clinical-featured" data-exam-id="clinical-mix" tabindex="0" role="button">
+              <article class="exam-set-card is-clinical-featured" data-exam-id="${mod.clinicalExamId}" tabindex="0" role="button">
                 <div class="exam-set-top">
                   <span class="exam-group-pill">✨ ĐỀ LÂM SÀNG TỔNG HỢP</span>
                   <span class="exam-count-pill">🩺 40 câu chọn lọc</span>
                 </div>
-                <h3 class="exam-set-title">Thi thử Lâm sàng Hô Hấp (40 câu hay nhất toàn Module)</h3>
+                <h3 class="exam-set-title">Thi thử Lâm sàng ${escapeHtml(mod.name)} (40 câu hay nhất toàn Module)</h3>
                 <div class="exam-set-foot">
-                  <span>Chọn lọc cân bằng từ 15 bài • Thang điểm 10</span>
+                  <span>Chọn lọc cân bằng từ ${totalLessons} bài • Thang điểm 10</span>
                   <span class="exam-go-link">Bắt đầu ngay →</span>
                 </div>
               </article>
@@ -1351,7 +1510,7 @@
         : "";
 
       if (!matchedSets.length && !showClinicalFeatured) {
-        slot.innerHTML = `<div class="empty-state">Không tìm thấy đề ôn tập nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
+        slot.innerHTML = `<div class="empty-state">Không tìm thấy đề ôn tập nào khớp với “${escapeHtml(queryStr)}”.</div>`;
       } else {
         const groups = ["Đề thi tổng hợp", "Ôn tập phân môn"];
         slot.innerHTML =
@@ -1401,11 +1560,11 @@
       return;
     }
 
-    if (state.hohapTab === "folders") {
+    if (activeTab === "folders") {
       const showMixFolder =
         !q ||
         "trộn đề thi thử giữa học phần kết thúc học phần 30 câu 60 câu lý thuyết lâm sàng ẩn đáp án đề leak lịch sử".includes(q);
-      const matchedFolders = DATA.folders.filter((folder) => {
+      const matchedFolders = foldersAll.filter((folder) => {
         if (!q) return true;
         const lessons = getLessonsInFolder(folder);
         return (
@@ -1420,6 +1579,14 @@
         );
       });
 
+      const leakLen = mod.leakQuiz.length;
+      const mixBadgeText =
+        leakLen > 0 ? `🎯 30/60 câu • 🔥 ${leakLen} câu Leak` : `🎯 30/60 câu • 📊 Lịch sử`;
+      const mixLeakChip =
+        leakLen > 0
+          ? `<span class="file-chip" style="background: rgba(251, 146, 60, 0.42); color: #fff7ed;">🔥 Làm đề leak (${leakLen})</span>`
+          : `<span class="file-chip" style="background: rgba(251, 146, 60, 0.34); color: #fff7ed;">🔥 Làm đề leak</span>`;
+
       const mixCardHtml = showMixFolder
         ? `
           <article
@@ -1427,19 +1594,19 @@
             data-mix-folder="1"
             tabindex="0"
             role="button"
-            aria-label="Thư mục Trộn đề thi thử — trộn đề 30 hoặc 60 câu, Làm đề leak và Lịch sử làm bài"
+            aria-label="Thư mục Trộn đề thi thử ${escapeHtml(mod.name)} — trộn đề 30 hoặc 60 câu, Làm đề leak và Lịch sử làm bài"
           >
             <div class="folder-top-row">
               <div class="folder-icon-wrap" aria-hidden="true">${ICONS.mix}</div>
-              <span class="folder-count-badge">🎯 30/60 câu • 🔥 ${LEAK_QUIZ.length} câu Leak</span>
+              <span class="folder-count-badge">${mixBadgeText}</span>
             </div>
             <div class="folder-eyebrow">THI THỬ CHỌN BÀI • LÝ THUYẾT HAY + LÂM SÀNG • ĐỀ LEAK</div>
             <h2 class="folder-title">Trộn đề thi thử</h2>
-            <p class="folder-desc">Tick chọn các bài muốn kiểm tra để trộn đề 30 câu (Giữa HP) / 60 câu (Cuối HP) gồm cả lý thuyết trọng tâm HAY NHẤT và câu lâm sàng, tích hợp chế độ <strong>Làm đề leak (${LEAK_QUIZ.length} câu)</strong> và <strong>Lịch sử làm bài</strong> thống kê bài hay quên, hay sai.</p>
+            <p class="folder-desc">Tick chọn các bài muốn kiểm tra để trộn đề 30 câu (Giữa HP) / 60 câu (Cuối HP) gồm cả lý thuyết trọng tâm HAY NHẤT và câu lâm sàng, tích hợp chế độ <strong>Làm đề leak${leakLen > 0 ? ` (${leakLen} câu)` : ""}</strong> và <strong>Lịch sử làm bài</strong> thống kê bài hay quên, hay sai.</p>
             <div class="folder-files-preview">
               <span class="file-chip" style="background: rgba(255, 255, 255, 0.22); color: #ffffff;">📘 30 câu / 🏆 60 câu</span>
-              <span class="file-chip" style="background: rgba(251, 146, 60, 0.42); color: #fff7ed;">🔥 Làm đề leak (${LEAK_QUIZ.length})</span>
-              <span class="file-chip" style="background: rgba(253, 224, 71, 0.28); color: #fef08a;">📊 Lịch sử (${state.mixHistory.length})</span>
+              ${mixLeakChip}
+              <span class="file-chip" style="background: rgba(253, 224, 71, 0.28); color: #fef08a;">📊 Lịch sử (${modHistCount})</span>
             </div>
             <div class="folder-progress-bar" title="Chọn bài bất kỳ, làm đề leak hoặc xem lịch sử ôn tập">
               <div class="folder-progress-fill" style="width: 100%; background: rgba(253, 224, 71, 0.85);"></div>
@@ -1449,7 +1616,7 @@
         : "";
 
       if (!matchedFolders.length && !showMixFolder) {
-        slot.innerHTML = `<div class="empty-state">Không tìm thấy thư mục nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
+        slot.innerHTML = `<div class="empty-state">Không tìm thấy thư mục nào khớp với “${escapeHtml(queryStr)}”.</div>`;
       } else {
         slot.innerHTML = `<div class="folder-grid">${mixCardHtml}${matchedFolders
           .map((folder) => {
@@ -1472,7 +1639,7 @@
                 aria-label="Thư mục ${folder.name} gồm ${lessons.length} tài liệu và ${folderQuizCount} câu trắc nghiệm"
               >
                 <div class="folder-top-row">
-                  <div class="folder-icon-wrap" aria-hidden="true">${ICONS[folder.icon] || ICONS.lungs}</div>
+                  <div class="folder-icon-wrap" aria-hidden="true">${ICONS[folder.icon] || ICONS[mod.icon] || ICONS.lungs}</div>
                   <span class="folder-count-badge">📁 ${lessons.length} bài • 📝 ${folderQuizCount} câu</span>
                 </div>
                 <div class="folder-eyebrow">${folder.eyebrow}</div>
@@ -1498,7 +1665,7 @@
 
       slot.querySelectorAll(".folder-card").forEach((card) => {
         const isMix = card.getAttribute("data-mix-folder") === "1";
-        const go = () => navigate(isMix ? "#mix-exam" : `#folder/${card.getAttribute("data-folder-id")}`);
+        const go = () => navigate(isMix ? mod.mixHash : `#folder/${card.getAttribute("data-folder-id")}`);
         card.addEventListener("click", go);
         card.addEventListener("keydown", (e) => {
           if (e.key === "Enter" || e.key === " ") {
@@ -1508,7 +1675,7 @@
         });
       });
     } else {
-      const matchedLessons = getSortedAllLessons().filter((l) => {
+      const matchedLessons = getSortedModuleLessons(mod.id).filter((l) => {
         if (!q) return true;
         const folder = getFolderById(l.folderId);
         return (
@@ -1521,7 +1688,7 @@
       });
 
       if (!matchedLessons.length) {
-        slot.innerHTML = `<div class="empty-state">Không tìm thấy bài học nào khớp với “${escapeHtml(state.hohapQuery)}”.</div>`;
+        slot.innerHTML = `<div class="empty-state">Không tìm thấy bài học nào khớp với “${escapeHtml(queryStr)}”.</div>`;
       } else {
         slot.innerHTML = `<div class="lesson-grid">${matchedLessons
           .map((lesson) => renderLessonCard(lesson, true))
@@ -1535,14 +1702,14 @@
   // --------------------------------------------------------------------------
   // Subfolder "Trộn đề thi thử" — Custom Mix Exam, Làm Đề Leak & Lịch Sử Làm Bài
   // --------------------------------------------------------------------------
-  function renderMixTopShell(activeSubTab, heroStatsHtml, subtitleHtml) {
-    const histCount = state.mixHistory.length;
-    const leakCount = LEAK_QUIZ.length;
+  function renderMixTopShell(mod, activeSubTab, heroStatsHtml, subtitleHtml) {
+    const histCount = getModuleMixHistory(mod.id).length;
+    const leakCount = mod.leakQuiz.length;
     return `
       <nav class="breadcrumb" aria-label="Breadcrumb">
         <a href="#home">Trang chủ</a>
         <span class="breadcrumb-sep">/</span>
-        <a href="#hohap">Hô Hấp</a>
+        <a href="${mod.hash}">${escapeHtml(mod.name)}</a>
         <span class="breadcrumb-sep">/</span>
         <span class="breadcrumb-current">Trộn đề thi thử</span>
       </nav>
@@ -1551,8 +1718,8 @@
         <div class="module-hero-left">
           <div class="module-hero-icon" aria-hidden="true">${ICONS.mix}</div>
           <div>
-            <span class="module-eyebrow">THƯ MỤC CON • TRỘN ĐỀ THI THỬ • ĐỀ LEAK • LỊCH SỬ</span>
-            <h1>Trộn đề thi thử</h1>
+            <span class="module-eyebrow">${escapeHtml(mod.name.toUpperCase())} • TRỘN ĐỀ THI THỬ • ĐỀ LEAK • LỊCH SỬ</span>
+            <h1>Trộn đề thi thử (${escapeHtml(mod.name)})</h1>
             <p>${subtitleHtml}</p>
           </div>
         </div>
@@ -1571,40 +1738,42 @@
             📊 Lịch sử làm bài (${histCount})
           </button>
         </div>
-        <a href="#hohap" class="action-btn">← Quay lại thư mục Hô Hấp</a>
+        <a href="${mod.hash}" class="action-btn">← Quay lại thư mục ${escapeHtml(mod.name)}</a>
       </div>
     `;
   }
 
-  function bindMixSubTabButtons(root) {
+  function bindMixSubTabButtons(root, modId) {
+    const mx = state.mixExamByModule[modId];
     root.querySelectorAll(".seg-btn[data-mix-subtab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const nextTab = btn.getAttribute("data-mix-subtab");
-        state.mixExam.subTab = nextTab;
-        state.mixExam.phase = "setup";
+        mx.subTab = nextTab;
+        mx.phase = "setup";
         stopMixTimer();
-        renderMixExamView(root);
+        renderMixExamView(root, modId);
       });
     });
   }
 
-  function renderMixExamView(root) {
-    const mx = state.mixExam;
-    ensureLeakTopicsInitialized();
+  function renderMixExamView(root, modId) {
+    const mod = getModule(modId || "hohap");
+    const mx = state.mixExamByModule[mod.id];
+    ensureLeakTopicsInitialized(mod.id);
 
     // ========================================================================
     // Phase D: Leak Instant-Explanation Practice Mode ("leak-practice")
     // ========================================================================
     if (mx.phase === "leak-practice") {
       stopMixTimer();
-      const pool = getLeakQuiz().filter((it) => mx.leakSelectedTopics.has(it.topic));
+      const pool = getLeakQuiz(mod.id).filter((it) => mx.leakSelectedTopics.has(it.topic));
       root.innerHTML = `
         <nav class="breadcrumb" aria-label="Breadcrumb">
           <a href="#home">Trang chủ</a>
           <span class="breadcrumb-sep">/</span>
-          <a href="#hohap">Hô Hấp</a>
+          <a href="${mod.hash}">${escapeHtml(mod.name)}</a>
           <span class="breadcrumb-sep">/</span>
-          <a href="#mix-exam/leak" id="leak-bc-back">Trộn đề thi thử / Làm đề leak</a>
+          <a href="${mod.mixHash}/leak" id="leak-bc-back">Trộn đề thi thử / Làm đề leak</a>
           <span class="breadcrumb-sep">/</span>
           <span class="breadcrumb-current">Ôn luyện giải thích ngay (${pool.length} câu)</span>
         </nav>
@@ -1625,7 +1794,7 @@
       const backToLeak = () => {
         mx.phase = "setup";
         mx.subTab = "leak";
-        renderMixExamView(root);
+        renderMixExamView(root, mod.id);
       };
       const bcBack = document.getElementById("leak-bc-back");
       if (bcBack) {
@@ -1637,17 +1806,17 @@
       document.getElementById("leak-practice-back-btn").addEventListener("click", backToLeak);
       document.getElementById("leak-switch-blind-btn").addEventListener("click", () => {
         mx.leakPracticeMode = "exam";
-        startLeakExamRun(root);
+        startLeakExamRun(root, mod.id);
       });
 
       const ws = document.getElementById("leak-practice-workspace");
       renderQuizWorkspace(ws, {
-        scopeKey: `leak_practice_${[...mx.leakSelectedTopics].sort().join("|")}`,
-        title: `Ôn luyện Đề Leak (${pool.length} câu)`,
+        scopeKey: `leak_practice_${mod.id}_${[...mx.leakSelectedTopics].sort().join("|")}`,
+        title: `Ôn luyện Đề Leak ${mod.name} (${pool.length} câu)`,
         questions: pool,
         isRetry: false,
         showLessonFilter: true,
-        lessonsForFilter: DATA.lessons.filter((l) => pool.some((q) => q.lessonId === l.id)),
+        lessonsForFilter: mod.data.lessons.filter((l) => pool.some((q) => q.lessonId === l.id)),
         onWrongChanged: () => {}
       });
       return;
@@ -1663,14 +1832,50 @@
       // Sub-tab 2: 🔥 Làm đề leak
       // ----------------------------------------------------------------------
       if (mx.subTab === "leak") {
-        const topics = getLeakTopicsSummary();
-        const availPool = getLeakQuiz().filter((it) => mx.leakSelectedTopics.has(it.topic));
+        if (!mod.leakQuiz.length) {
+          const heroStats = `
+            <div class="stat-chip">
+              <strong>0</strong>
+              <span>Câu Đề Leak</span>
+            </div>
+            <div class="stat-chip">
+              <strong>${mod.data.lessons.length}</strong>
+              <span>Bài lý thuyết</span>
+            </div>
+            <div class="stat-chip">
+              <strong>${getModuleQuizCount(mod.id)}</strong>
+              <span>Câu Quiz sẵn sàng</span>
+            </div>
+          `;
+          root.innerHTML = `
+            ${renderMixTopShell(mod, "leak", heroStats, mod.leakSubtitle)}
+            <div class="retry-empty-state" style="background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%); border-color: #fdba74;">
+              <h3 style="color:#9a3412;">🔥 Chưa có bộ câu hỏi Đề Leak cho ${escapeHtml(mod.fullName)}</h3>
+              <p>Giao diện <strong>Làm đề leak</strong> của <strong>${escapeHtml(mod.fullName)}</strong> đã được dựng sẵn y hệt Module Hô Hấp. Khi bạn gửi các file đề leak / Pretest / ghi chú phòng thi của môn ${escapeHtml(mod.name)}, hệ thống sẽ tự động chuẩn hóa 4 đáp án A–B–C–D theo giáo trình và hiển thị ngay tại đây.</p>
+              <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+                <button type="button" class="action-btn is-primary" id="leak-empty-go-mix">⚙️ Trộn đề thi thử 30 / 60 câu ngay →</button>
+              </div>
+            </div>
+          `;
+          bindMixSubTabButtons(root, mod.id);
+          const goMix = document.getElementById("leak-empty-go-mix");
+          if (goMix) {
+            goMix.addEventListener("click", () => {
+              mx.subTab = "mix";
+              renderMixExamView(root, mod.id);
+            });
+          }
+          return;
+        }
+
+        const topics = getLeakTopicsSummary(mod.id);
+        const availPool = getLeakQuiz(mod.id).filter((it) => mx.leakSelectedTopics.has(it.topic));
         const availCount = availPool.length;
         const targetCount = mx.leakCount === 0 ? availCount : Math.min(mx.leakCount, availCount);
 
         const heroStats = `
           <div class="stat-chip">
-            <strong>${LEAK_QUIZ.length}</strong>
+            <strong>${mod.leakQuiz.length}</strong>
             <span>Câu Đề Leak</span>
           </div>
           <div class="stat-chip">
@@ -1682,8 +1887,7 @@
             <span>Câu khả dụng</span>
           </div>
         `;
-        const subtitle =
-          "Tổng hợp toàn bộ kiến thức &amp; câu hỏi trọng tâm từ <strong>56 tài liệu gốc</strong> trong <code>E:\\Hohap\\đề leak</code> (Pretest, đề GHP/KTHP, ghi chú &amp; ảnh chụp phòng thi), chuẩn hóa 4 đáp án A–B–C–D theo chuẩn trắc nghiệm y khoa và đối chiếu giáo trình.";
+        const subtitle = mod.leakSubtitle;
 
         const topicChecksHtml = topics
           .map((tp) => {
@@ -1701,15 +1905,15 @@
           .join("");
 
         root.innerHTML = `
-          ${renderMixTopShell("leak", heroStats, subtitle)}
+          ${renderMixTopShell(mod, "leak", heroStats, subtitle)}
 
           <div class="mix-setup-wrap">
             <div class="leak-intro-banner">
               <div>
-                <h3>🔥 Bộ câu hỏi Đề Leak Module Hô hấp — Chuẩn hóa từ 56 tài liệu thực chiến</h3>
+                <h3>🔥 Bộ câu hỏi Đề Leak ${escapeHtml(mod.fullName)} — Chuẩn hóa từ tài liệu thực chiến</h3>
                 <p>Mọi chi tiết từng xuất hiện trong các bản ghi chú, ảnh chụp đề thi và Pretest chính thức đều đã được biên soạn thành câu hỏi 4 lựa chọn cân bằng độ dài, phương án nhiễu chặt chẽ, kèm giải thích chi tiết và trích dẫn giáo trình gốc.</p>
               </div>
-              <span class="q-leak-badge" style="font-size:12.5px; padding:6px 12px;">✓ Đã đối chiếu 15 bài giáo trình</span>
+              <span class="q-leak-badge" style="font-size:12.5px; padding:6px 12px;">✓ Đã đối chiếu ${mod.data.lessons.length} bài giáo trình</span>
             </div>
 
             <section class="mix-section-card">
@@ -1754,7 +1958,7 @@
               <div class="mix-section-head">
                 <div>
                   <h2>2. Chọn phân môn Đề Leak muốn ôn / thi</h2>
-                  <p>Mặc định chọn đầy đủ cả 8 phân môn của Module Hô hấp.</p>
+                  <p>Mặc định chọn đầy đủ cả ${topics.length} phân môn của ${escapeHtml(mod.fullName)}.</p>
                 </div>
                 <div class="mix-quick-bar">
                   <button type="button" class="action-btn is-primary" id="leak-topics-all">✓ Chọn tất cả (${topics.length})</button>
@@ -1778,7 +1982,7 @@
                 <span>
                   ${
                     availCount === 0
-                      ? "Bấm “Chọn tất cả” để luyện toàn bộ 171 câu Đề Leak chuẩn hóa."
+                      ? `Bấm “Chọn tất cả” để luyện toàn bộ ${mod.leakQuiz.length} câu Đề Leak chuẩn hóa.`
                       : mx.leakPracticeMode === "exam"
                         ? "Đáp án ẩn hoàn toàn tới khi bạn xác nhận nộp bài; điểm số và các bài sai/quên sẽ tự động lưu vào Lịch sử làm bài."
                         : "Hiển thị đầy đủ giải thích, trích dẫn sách gốc và tên tài liệu leak cho từng câu hỏi."
@@ -1796,13 +2000,13 @@
           </div>
         `;
 
-        bindMixSubTabButtons(root);
+        bindMixSubTabButtons(root, mod.id);
 
         root.querySelectorAll(".mix-mode-card[data-leak-pmode]").forEach((btn) => {
           btn.addEventListener("click", (e) => {
             if (e.target.closest(".leak-size-btn")) return;
             mx.leakPracticeMode = btn.getAttribute("data-leak-pmode");
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         });
 
@@ -1811,7 +2015,7 @@
             e.stopPropagation();
             mx.leakPracticeMode = "exam";
             mx.leakCount = parseInt(btn.getAttribute("data-leak-size"), 10);
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         });
 
@@ -1819,27 +2023,27 @@
           cb.addEventListener("change", () => {
             if (cb.checked) mx.leakSelectedTopics.add(cb.value);
             else mx.leakSelectedTopics.delete(cb.value);
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         });
 
         document.getElementById("leak-topics-all").addEventListener("click", () => {
           topics.forEach((t) => mx.leakSelectedTopics.add(t.name));
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
         });
         document.getElementById("leak-topics-clear").addEventListener("click", () => {
           mx.leakSelectedTopics.clear();
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
         });
 
         document.getElementById("leak-start-btn").addEventListener("click", () => {
           if (availCount === 0) return;
           if (mx.leakPracticeMode === "practice") {
             mx.phase = "leak-practice";
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
             window.scrollTo({ top: 0, behavior: "smooth" });
           } else {
-            startLeakExamRun(root);
+            startLeakExamRun(root, mod.id);
           }
         });
         return;
@@ -1849,8 +2053,8 @@
       // Sub-tab 3: 📊 Lịch sử làm bài (Thống kê bài hay quên & hay sai)
       // ----------------------------------------------------------------------
       if (mx.subTab === "history") {
-        const hist = state.mixHistory;
-        const weakData = computeWeakLessonHistoryStats();
+        const hist = getModuleMixHistory(mod.id);
+        const weakData = computeWeakLessonHistoryStats(mod.id);
         const totalRuns = hist.length;
         const avgScore =
           totalRuns > 0 ? hist.reduce((s, r) => s + (Number(r.score10) || 0), 0) / totalRuns : 0;
@@ -2068,21 +2272,21 @@
           `;
         }
 
-        root.innerHTML = `${renderMixTopShell("history", heroStats, subtitle)}${bodyHtml}`;
-        bindMixSubTabButtons(root);
+        root.innerHTML = `${renderMixTopShell(mod, "history", heroStats, subtitle)}${bodyHtml}`;
+        bindMixSubTabButtons(root, mod.id);
 
         const goMixBtn = document.getElementById("hist-go-mix-btn");
         if (goMixBtn) {
           goMixBtn.addEventListener("click", () => {
             mx.subTab = "mix";
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         }
         const goLeakBtn = document.getElementById("hist-go-leak-btn");
         if (goLeakBtn) {
           goLeakBtn.addEventListener("click", () => {
             mx.subTab = "leak";
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         }
 
@@ -2097,18 +2301,19 @@
             mx.subTab = "mix";
             mx.phase = "setup";
             showToast(`Đã tự động tick ${mx.selectedLessonIds.size} bài bạn hay sai/quên nhất!`);
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         }
 
         const retryMissedBtn = document.getElementById("hist-retry-missed-btn");
         if (retryMissedBtn) {
           retryMissedBtn.addEventListener("click", () => {
+            const fallbackLid = (mod.data.lessons[0] && mod.data.lessons[0].id) || "bai1";
             const retryItems = weakData.uniqueMissed
               .filter((mi) => Array.isArray(mi.opts) && mi.opts.length >= 2)
               .map((mi) => ({
                 uid: mi.uid,
-                lessonId: mi.lessonId || "bai1",
+                lessonId: mi.lessonId || fallbackLid,
                 lessonCode: mi.lessonCode || mi.lessonId || "Ôn tập",
                 q: mi.q,
                 opts: mi.opts,
@@ -2117,7 +2322,7 @@
                 exp: mi.exp || "",
                 quote: mi.quote || "",
                 ref: mi.ref || "",
-                refLid: mi.lessonId || "bai1",
+                refLid: mi.lessonId || fallbackLid,
                 tag: mi.tag || "core",
                 diff: mi.diff || "hard",
                 isLeak: Boolean(mi.isLeak)
@@ -2128,7 +2333,7 @@
             }
             shuffleInPlace(retryItems);
             mx.examKind = "retry_weak";
-            mx.examTitle = `Ôn lại các câu hay sai & quên — ${retryItems.length} câu`;
+            mx.examTitle = `Ôn lại các câu hay sai & quên (${mod.name}) — ${retryItems.length} câu`;
             mx.items = retryItems;
             mx.answers = {};
             mx.expandedExplain = {};
@@ -2137,7 +2342,7 @@
             mx.elapsedSec = 0;
             mx.phase = "taking";
             showToast(`Bắt đầu làm lại ${retryItems.length} câu bạn từng sai hoặc bỏ trống!`);
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
             window.scrollTo({ top: 0, behavior: "smooth" });
           });
         }
@@ -2146,7 +2351,7 @@
           btn.addEventListener("click", () => {
             const id = btn.getAttribute("data-hist-toggle");
             mx.expandedHistoryIds[id] = !mx.expandedHistoryIds[id];
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         });
 
@@ -2155,17 +2360,17 @@
             const id = btn.getAttribute("data-hist-del");
             deleteMixHistoryRecord(id);
             showToast("Đã xóa 1 bản ghi khỏi lịch sử làm bài.");
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           });
         });
 
         const clearAllBtn = document.getElementById("hist-clear-all-btn");
         if (clearAllBtn) {
           clearAllBtn.addEventListener("click", () => {
-            clearAllMixHistory();
+            clearModuleMixHistory(mod.id);
             mx.expandedHistoryIds = {};
-            showToast("Đã xóa toàn bộ lịch sử làm bài.");
-            renderMixExamView(root);
+            showToast(`Đã xóa toàn bộ lịch sử làm bài của ${mod.fullName}.`);
+            renderMixExamView(root, mod.id);
           });
         }
         return;
@@ -2174,10 +2379,10 @@
       // ----------------------------------------------------------------------
       // Sub-tab 1: ⚙️ Trộn đề theo bài (30 câu Giữa HP / 60 câu Kết thúc HP)
       // ----------------------------------------------------------------------
-      const allLessons = getSortedAllLessons();
+      const allLessons = getSortedModuleLessons(mod.id);
       const selectedIds = mx.selectedLessonIds;
       const targetCount = mx.mode === "final" ? 60 : 30;
-      const weakHist = computeWeakLessonHistoryStats();
+      const weakHist = computeWeakLessonHistoryStats(mod.id);
       const weakByLessonId = new Map(weakHist.lessons.map((w) => [w.lessonId, w]));
 
       let availTotal = 0;
@@ -2197,7 +2402,7 @@
       const actualCount = Math.min(targetCount, availTotal);
       const isShortPool = selectedIds.size > 0 && availTotal < targetCount;
 
-      const groupsHtml = DATA.folders
+      const groupsHtml = mod.data.folders
         .map((folder) => {
           const lessons = getLessonsInFolder(folder);
           const allChecked = lessons.length > 0 && lessons.every((l) => selectedIds.has(l.id));
@@ -2259,7 +2464,7 @@
         "Tick chọn các bài học bạn muốn kiểm tra. Hệ thống tự động tuyển chọn cân bằng <strong>cả câu lý thuyết trọng tâm HAY NHẤT lẫn câu lâm sàng giá trị</strong>, chỉ mở đáp án sau khi xác nhận nộp bài và tự động lưu <strong>Lịch sử làm bài</strong>.";
 
       root.innerHTML = `
-        ${renderMixTopShell("mix", heroStats, subtitle)}
+        ${renderMixTopShell(mod, "mix", heroStats, subtitle)}
 
         <div class="mix-setup-wrap">
           <section class="mix-section-card">
@@ -2290,7 +2495,7 @@
                   <span class="mix-mode-title">🏆 Kết Thúc Học Phần (60 câu)</span>
                   <span class="mix-diff-badge is-hard">Độ khó: Khó &amp; Chuyên sâu</span>
                 </div>
-                <p class="mix-mode-desc">Ưu tiên mạnh các câu lý thuyết phân biệt khó, cơ chế chuyên sâu, ca bệnh nhiều dữ kiện, tính toán khí máu, tương tác/ADR thuốc và bẫy ngoại trừ sát đề thi cuối kỳ.</p>
+                <p class="mix-mode-desc">Ưu tiên mạnh các câu lý thuyết phân biệt khó, cơ chế chuyên sâu, ca bệnh nhiều dữ kiện, thông số xét nghiệm/CĐHA, tương tác/ADR thuốc và bẫy ngoại trừ sát đề thi cuối kỳ.</p>
                 <div class="mix-mode-meta">
                   <span>🔥 60 câu nâng cao</span>
                   <span>•</span>
@@ -2306,12 +2511,12 @@
             <div class="mix-section-head">
               <div>
                 <h2>2. Tick chọn các bài học muốn đưa vào đề</h2>
-                <p>Bạn có thể chọn 1 bài, vài bài theo nhóm phân môn, các bài hay sai/quên trong lịch sử, hoặc toàn bộ 15 bài học.</p>
+                <p>Bạn có thể chọn 1 bài, vài bài theo nhóm phân môn, các bài hay sai/quên trong lịch sử, hoặc toàn bộ ${allLessons.length} bài học.</p>
               </div>
               <div class="mix-quick-bar">
-                <button type="button" class="action-btn is-primary" id="mix-select-all">✓ Chọn tất cả (15 bài)</button>
-                <button type="button" class="action-btn" id="mix-select-midterm">📘 Giữa kỳ (Bài 1–8)</button>
-                <button type="button" class="action-btn" id="mix-select-second">📕 Nửa sau (Bài 9–CĐHA)</button>
+                <button type="button" class="action-btn is-primary" id="mix-select-all">✓ Chọn tất cả (${allLessons.length} bài)</button>
+                <button type="button" class="action-btn" id="mix-select-midterm">${escapeHtml(mod.midtermLabel)}</button>
+                <button type="button" class="action-btn" id="mix-select-second">${escapeHtml(mod.secondLabel)}</button>
                 ${
                   weakHist.lessons.length > 0
                     ? `<button type="button" class="action-btn" id="mix-select-weak" style="border-color:#fca5a5; color:#b91c1c;">⚠️ Bài hay sai/quên (${weakHist.lessons.length})</button>`
@@ -2335,7 +2540,7 @@
               <span id="mix-summary-sub" class="${isShortPool ? "mix-launch-warn" : ""}">
                 ${
                   selectedIds.size === 0
-                    ? "Gợi ý: Bấm “Giữa kỳ (Bài 1–8)”, “Chọn tất cả (15 bài)” hoặc chuyển sang tab 🔥 Làm đề leak."
+                    ? `Gợi ý: Bấm “${mod.midtermLabel.replace(/^[^\s]+\s/, "")}” hoặc “Chọn tất cả (${allLessons.length} bài)” để bắt đầu nhanh.`
                     : isShortPool
                       ? `Lưu ý: Các bài đã tick có tổng ${availTotal} câu (ít hơn ${targetCount}), hệ thống sẽ lấy toàn bộ ${actualCount} câu hay nhất hiện có.`
                       : `Nguồn khả dụng: ${availTotal} câu (gồm ${availTheory} câu lý thuyết, ${availClin} câu lâm sàng & ${availHard} câu khó) — đáp án ẩn hoàn toàn tới khi nộp bài.`
@@ -2349,12 +2554,12 @@
         </div>
       `;
 
-      bindMixSubTabButtons(root);
+      bindMixSubTabButtons(root, mod.id);
 
       root.querySelectorAll(".mix-mode-card[data-mix-mode]").forEach((btn) => {
         btn.addEventListener("click", () => {
           mx.mode = btn.getAttribute("data-mix-mode");
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
         });
       });
 
@@ -2363,7 +2568,7 @@
           const lid = cb.value;
           if (cb.checked) selectedIds.add(lid);
           else selectedIds.delete(lid);
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
         });
       });
 
@@ -2377,24 +2582,24 @@
             if (allChecked) selectedIds.delete(l.id);
             else selectedIds.add(l.id);
           });
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
         });
       });
 
       document.getElementById("mix-select-all").addEventListener("click", () => {
         allLessons.forEach((l) => selectedIds.add(l.id));
-        renderMixExamView(root);
+        renderMixExamView(root, mod.id);
       });
       document.getElementById("mix-select-midterm").addEventListener("click", () => {
         selectedIds.clear();
-        ["bai1", "bai2", "bai3", "bai4", "bai5", "bai6", "bai7", "bai8"].forEach((id) => selectedIds.add(id));
+        mod.midtermIds.forEach((id) => selectedIds.add(id));
         mx.mode = "midterm";
-        renderMixExamView(root);
+        renderMixExamView(root, mod.id);
       });
       document.getElementById("mix-select-second").addEventListener("click", () => {
         selectedIds.clear();
-        ["bai9", "bai10", "bai11", "bai12", "bai13", "bai14", "cdha-slides"].forEach((id) => selectedIds.add(id));
-        renderMixExamView(root);
+        mod.secondIds.forEach((id) => selectedIds.add(id));
+        renderMixExamView(root, mod.id);
       });
       const selWeakBtn = document.getElementById("mix-select-weak");
       if (selWeakBtn) {
@@ -2403,17 +2608,17 @@
           weakHist.lessons
             .filter((x) => Boolean(getLessonById(x.lessonId)))
             .forEach((x) => selectedIds.add(x.lessonId));
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
         });
       }
       document.getElementById("mix-clear-all").addEventListener("click", () => {
         selectedIds.clear();
-        renderMixExamView(root);
+        renderMixExamView(root, mod.id);
       });
 
       document.getElementById("mix-start-exam-btn").addEventListener("click", () => {
         if (selectedIds.size === 0) return;
-        startMixExamRun(root);
+        startMixExamRun(root, mod.id);
       });
       return;
     }
@@ -2564,7 +2769,7 @@
                       <p class="q-explain-text">Đáp án chính xác là <strong>${correctLetter}. ${escapeHtml(correctText)}</strong>. ${escapeHtml(item.exp)}</p>
                       <div class="q-book-quote">
                         <div class="q-book-ref">
-                          <span>📚 Trích dẫn sách: ${escapeHtml(item.ref || "Giáo trình Module Hô hấp")}</span>
+                          <span>📚 Trích dẫn sách: ${escapeHtml(item.ref || `Giáo trình ${mod.fullName}`)}</span>
                           <a href="#lesson/${escapeHtml(item.refLid || item.lessonId)}/summary" class="q-open-book-link">📖 Xem bài giảng gốc →</a>
                         </div>
                         <blockquote>“${escapeHtml(item.quote || "Tham khảo nội dung chi tiết trong bài giảng tương ứng.")}”</blockquote>
@@ -2656,9 +2861,9 @@
       <nav class="breadcrumb" aria-label="Breadcrumb">
         <a href="#home">Trang chủ</a>
         <span class="breadcrumb-sep">/</span>
-        <a href="#hohap">Hô Hấp</a>
+        <a href="${mod.hash}">${escapeHtml(mod.name)}</a>
         <span class="breadcrumb-sep">/</span>
-        <a href="#mix-exam" id="mix-bc-setup">Trộn đề thi thử</a>
+        <a href="${mod.mixHash}" id="mix-bc-setup">Trộn đề thi thử</a>
         <span class="breadcrumb-sep">/</span>
         <span class="breadcrumb-current">${escapeHtml(crumbCurrent)}</span>
       </nav>
@@ -2737,7 +2942,7 @@
       if (isLeakRun) mx.subTab = "leak";
       else if (isRetryWeakRun) mx.subTab = "history";
       else mx.subTab = "mix";
-      renderMixExamView(root);
+      renderMixExamView(root, mod.id);
       window.scrollTo({ top: 0, behavior: "smooth" });
     };
 
@@ -2745,14 +2950,14 @@
       stopMixTimer();
       mx.phase = "setup";
       mx.subTab = "history";
-      renderMixExamView(root);
+      renderMixExamView(root, mod.id);
       window.scrollTo({ top: 0, behavior: "smooth" });
     };
 
     const startFreshSameMode = () => {
-      if (isLeakRun) startLeakExamRun(root);
+      if (isLeakRun) startLeakExamRun(root, mod.id);
       else if (isRetryWeakRun) goHistoryTab();
-      else startMixExamRun(root);
+      else startMixExamRun(root, mod.id);
     };
 
     const bcSetup = document.getElementById("mix-bc-setup");
@@ -2780,7 +2985,7 @@
           setTimeout(() => target.classList.remove("is-next-focus"), 900);
         } else if (isSubmitted && mx.reviewFilter !== "all") {
           mx.reviewFilter = "all";
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
           setTimeout(() => {
             const t2 = root.querySelector(`.q-card[data-mix-card="${uid}"]`);
             if (t2) t2.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2857,7 +3062,7 @@
         const curAns = Object.keys(mx.answers).length;
         const blankCnt = mx.items.length - curAns;
         openMixConfirmModal(curAns, mx.items.length, blankCnt, () => {
-          finalizeMixExamSubmission(root, modeTitle);
+          finalizeMixExamSubmission(root, mod.id, modeTitle);
         });
       };
 
@@ -2876,7 +3081,7 @@
           secondaryBtnLabel: "📜 Xem Lịch sử làm bài",
           onReviewWrong: () => {
             mx.reviewFilter = "wrong";
-            renderMixExamView(root);
+            renderMixExamView(root, mod.id);
           },
           onNewMock: startFreshSameMode,
           onSecondary: goHistoryTab
@@ -2901,7 +3106,7 @@
       root.querySelectorAll(".chip-filter[data-mix-rfilter]").forEach((chip) => {
         chip.addEventListener("click", () => {
           mx.reviewFilter = chip.getAttribute("data-mix-rfilter");
-          renderMixExamView(root);
+          renderMixExamView(root, mod.id);
         });
       });
 
@@ -2932,8 +3137,9 @@
     }
   }
 
-  function startMixExamRun(root) {
-    const mx = state.mixExam;
+  function startMixExamRun(root, modId) {
+    const mod = getModule(modId || "hohap");
+    const mx = state.mixExamByModule[mod.id];
     const picked = buildMixExamQuestions(mx.selectedLessonIds, mx.mode, mx.recentUids);
     if (!picked.length) {
       showToast("Không có câu hỏi nào trong các bài đã chọn.");
@@ -2942,8 +3148,8 @@
     mx.examKind = "mix";
     mx.examTitle =
       mx.mode === "final"
-        ? `Kết thúc học phần — ${picked.length} câu (Độ khó: Khó & Chuyên sâu)`
-        : `Thi giữa học phần — ${picked.length} câu (Độ khó: Trung bình – Khá)`;
+        ? `Kết thúc học phần ${mod.name} — ${picked.length} câu (Độ khó: Khó & Chuyên sâu)`
+        : `Thi giữa học phần ${mod.name} — ${picked.length} câu (Độ khó: Trung bình – Khá)`;
     mx.items = picked;
     mx.answers = {};
     mx.expandedExplain = {};
@@ -2959,14 +3165,15 @@
         ? `Đã tạo đề Cuối HP (${picked.length} câu: ${theoryCnt} lý thuyết hay, ${clinCnt} lâm sàng, ${hardCnt} khó)!`
         : `Đã tạo đề Giữa HP (${picked.length} câu: ${theoryCnt} lý thuyết hay, ${clinCnt} lâm sàng)!`
     );
-    renderMixExamView(root);
+    renderMixExamView(root, mod.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function startLeakExamRun(root) {
-    const mx = state.mixExam;
-    ensureLeakTopicsInitialized();
-    const picked = buildLeakExamQuestions(mx.leakSelectedTopics, mx.leakCount, mx.recentLeakUids);
+  function startLeakExamRun(root, modId) {
+    const mod = getModule(modId || "hohap");
+    const mx = state.mixExamByModule[mod.id];
+    ensureLeakTopicsInitialized(mod.id);
+    const picked = buildLeakExamQuestions(mod.id, mx.leakSelectedTopics, mx.leakCount, mx.recentLeakUids);
     if (!picked.length) {
       showToast("Chưa có câu hỏi Đề Leak nào trong các phân môn đã chọn.");
       return;
@@ -2974,8 +3181,8 @@
     mx.examKind = "leak";
     mx.examTitle =
       mx.leakCount === 0
-        ? `Đề Leak tổng hợp — Toàn bộ ${picked.length} câu`
-        : `Thi thử Đề Leak — ${picked.length} câu (${mx.leakSelectedTopics.size} phân môn)`;
+        ? `Đề Leak tổng hợp ${mod.name} — Toàn bộ ${picked.length} câu`
+        : `Thi thử Đề Leak ${mod.name} — ${picked.length} câu (${mx.leakSelectedTopics.size} phân môn)`;
     mx.items = picked;
     mx.answers = {};
     mx.expandedExplain = {};
@@ -2984,12 +3191,13 @@
     mx.elapsedSec = 0;
     mx.phase = "taking";
     showToast(`Bắt đầu Thi thử Đề Leak (${picked.length} câu, ẩn đáp án tới khi nộp)!`);
-    renderMixExamView(root);
+    renderMixExamView(root, mod.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function finalizeMixExamSubmission(root, modeTitle) {
-    const mx = state.mixExam;
+  function finalizeMixExamSubmission(root, modId, modeTitle) {
+    const mod = getModule(modId || "hohap");
+    const mx = state.mixExamByModule[mod.id];
     stopMixTimer();
     mx.elapsedSec = Math.floor((Date.now() - mx.startedAt) / 1000);
     mx.phase = "submitted";
@@ -3044,9 +3252,10 @@
 
     const st = computeQuizStats(mx.items, mx.answers);
 
-    // Persist attempt record into dedicated Mix Exam History
+    // Persist attempt record into dedicated Per-Module Mix Exam History
     addMixHistoryRecord({
       id: `mh_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      moduleId: mod.id,
       timestamp: Date.now(),
       examKind: mx.examKind || "mix",
       mode: mx.examKind === "leak" ? `leak_${mx.leakCount}` : mx.examKind === "retry_weak" ? "retry_weak" : mx.mode,
@@ -3062,7 +3271,7 @@
       missedItems
     });
 
-    renderMixExamView(root);
+    renderMixExamView(root, mod.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
 
     openQuizResultModal(modeTitle, st, {
@@ -3073,55 +3282,58 @@
       secondaryBtnLabel: "📜 Xem Lịch sử làm bài",
       onReviewWrong: () => {
         mx.reviewFilter = "wrong";
-        renderMixExamView(root);
+        renderMixExamView(root, mod.id);
       },
       onNewMock: () => {
-        if (mx.examKind === "leak") startLeakExamRun(root);
-        else startMixExamRun(root);
+        if (mx.examKind === "leak") startLeakExamRun(root, mod.id);
+        else startMixExamRun(root, mod.id);
       },
       onSecondary: () => {
         mx.phase = "setup";
         mx.subTab = "history";
-        renderMixExamView(root);
+        renderMixExamView(root, mod.id);
       }
     });
   }
 
   function renderExamSet(root, setId, subTab) {
-    if (setId === "clinical-mix") {
-      const allQs = getAllLessonQuiz();
-      const wrongAll = getWrongQuestionsAll();
+    if (setId === "clinical-mix" || setId === "clinical-mix-tieuhoa") {
+      const mod = setId === "clinical-mix-tieuhoa" ? MODULES.tieuhoa : MODULES.hohap;
+      const allQs = getAllLessonQuiz(mod.id);
+      const wrongMod = getWrongQuestionsForModule(mod.id);
+      const totalLessons = mod.data.lessons.length;
+      const mockSize = Math.min(40, allQs.length);
       root.innerHTML = `
         <nav class="breadcrumb" aria-label="Breadcrumb">
           <a href="#home">Trang chủ</a>
           <span class="breadcrumb-sep">/</span>
-          <a href="#hohap">Hô Hấp</a>
+          <a href="${mod.hash}">${escapeHtml(mod.name)}</a>
           <span class="breadcrumb-sep">/</span>
-          <a href="#hohap/exams">Đề ôn tập</a>
+          <a href="${mod.hash}/exams">Đề ôn tập</a>
           <span class="breadcrumb-sep">/</span>
           <span class="breadcrumb-current">Đề Lâm sàng tổng hợp</span>
         </nav>
 
         <section class="module-hero" style="background: linear-gradient(135deg, #4f46e5 0%, #6d28d9 52%, #0f766e 100%);">
           <div class="module-hero-left">
-            <div class="module-hero-icon" aria-hidden="true">${ICONS.lungs}</div>
+            <div class="module-hero-icon" aria-hidden="true">${ICONS[mod.icon] || ICONS.lungs}</div>
             <div>
-              <span class="module-eyebrow">ĐỀ CHỌN LỌC LÂM SÀNG • TOÀN MODULE HÔ HẤP</span>
-              <h1>Thi thử Lâm sàng Tổng hợp (40 câu hay nhất)</h1>
-              <p>Tự động tuyển chọn cân bằng từ tất cả 15 bài học những ca lâm sàng, đọc khí máu, phim X-quang/CT, xử trí thuốc và cơ chế trọng tâm nhất. Chấm điểm ngay trên thang 10 khi làm xong.</p>
+              <span class="module-eyebrow">ĐỀ CHỌN LỌC LÂM SÀNG • TOÀN ${escapeHtml(mod.fullName.toUpperCase())}</span>
+              <h1>Thi thử Lâm sàng Tổng hợp ${escapeHtml(mod.name)} (${mockSize} câu hay nhất)</h1>
+              <p>Tự động tuyển chọn cân bằng từ tất cả ${totalLessons} bài học những ca lâm sàng, xét nghiệm, CĐHA, xử trí thuốc và cơ chế trọng tâm nhất. Chấm điểm ngay trên thang 10 khi làm xong.</p>
             </div>
           </div>
           <div class="module-hero-stats">
             <div class="stat-chip">
-              <strong>40</strong>
+              <strong>${mockSize}</strong>
               <span>Câu chọn lọc</span>
             </div>
             <div class="stat-chip">
-              <strong>15</strong>
+              <strong>${totalLessons}</strong>
               <span>Bài bao phủ</span>
             </div>
             <div class="stat-chip">
-              <strong id="exam-hero-wrong">${wrongAll.length}</strong>
+              <strong id="exam-hero-wrong">${wrongMod.length}</strong>
               <span>Câu sai toàn môn</span>
             </div>
           </div>
@@ -3131,7 +3343,7 @@
           <div class="segmented-control">
             <button type="button" class="seg-btn active">🩺 Đề lâm sàng tổng hợp</button>
           </div>
-          <a href="#hohap/exams" class="action-btn">← Danh sách đề ôn tập</a>
+          <a href="${mod.hash}/exams" class="action-btn">← Danh sách đề ôn tập</a>
         </div>
 
         <div id="exam-body-slot"></div>
@@ -3139,15 +3351,15 @@
 
       const slot = document.getElementById("exam-body-slot");
       renderQuizWorkspace(slot, {
-        scopeKey: "exam:clinical-mix",
-        title: "Thi thử Lâm sàng Tổng hợp Hô Hấp",
+        scopeKey: `exam:${setId}`,
+        title: `Thi thử Lâm sàng Tổng hợp ${mod.name}`,
         questions: allQs,
         lessonFilters: null,
         isRetry: false,
-        defaultMockCount: 40,
+        defaultMockCount: mockSize,
         onWrongBankChange: () => {
           const heroW = document.getElementById("exam-hero-wrong");
-          if (heroW) heroW.textContent = String(getWrongCountAll());
+          if (heroW) heroW.textContent = String(getWrongQuestionsForModule(mod.id).length);
         }
       });
       return;
@@ -3244,10 +3456,11 @@
   function renderFolder(root, folderId) {
     const folder = getFolderById(folderId);
     if (!folder) {
-      navigate("#hohap");
+      navigate("#home");
       return;
     }
 
+    const mod = getFolderModule(folder.id);
     const lessons = getLessonsInFolder(folder);
     const folderQuiz = getFolderQuiz(folder);
     const folderWrong = getWrongQuestionsForFolder(folder);
@@ -3257,14 +3470,14 @@
       <nav class="breadcrumb" aria-label="Breadcrumb">
         <a href="#home">Trang chủ</a>
         <span class="breadcrumb-sep">/</span>
-        <a href="#hohap">Hô Hấp</a>
+        <a href="${mod.hash}">${escapeHtml(mod.name)}</a>
         <span class="breadcrumb-sep">/</span>
         <span class="breadcrumb-current">${folder.name}</span>
       </nav>
 
       <section class="module-hero" style="background: linear-gradient(135deg, ${folder.color} 0%, #273253 100%);">
         <div class="module-hero-left">
-          <div class="module-hero-icon" aria-hidden="true">${ICONS[folder.icon] || ICONS.lungs}</div>
+          <div class="module-hero-icon" aria-hidden="true">${ICONS[folder.icon] || ICONS[mod.icon] || ICONS.lungs}</div>
           <div>
             <span class="module-eyebrow">${folder.eyebrow}</span>
             <h1>${folder.name}</h1>
@@ -3304,7 +3517,7 @@
           </button>
         </div>
 
-        <a href="#hohap" class="action-btn">← Quay lại thư mục Hô Hấp</a>
+        <a href="${mod.hash}" class="action-btn">← Quay lại thư mục ${escapeHtml(mod.name)}</a>
       </div>
 
       <div id="folder-body-slot"></div>
@@ -3421,8 +3634,9 @@
 
   function renderLessonCard(lesson, showFolderTag) {
     const folder = getFolderById(lesson.folderId);
+    const mod = getLessonModule(lesson.id);
     const isDone = state.completed.has(lesson.id);
-    const qCount = (QUIZ[lesson.id] || []).length;
+    const qCount = ((mod.quiz && mod.quiz[lesson.id]) || []).length;
     const wCount = getWrongQuestionsForLesson(lesson.id).length;
 
     return `
@@ -3475,12 +3689,13 @@
   function renderLesson(root, lessonId) {
     const lesson = getLessonById(lessonId);
     if (!lesson) {
-      navigate("#hohap");
+      navigate("#home");
       return;
     }
 
+    const mod = getLessonModule(lesson.id);
     const folder = getFolderById(lesson.folderId);
-    const allLessons = getSortedAllLessons();
+    const allLessons = getSortedModuleLessons(mod.id);
     const idx = allLessons.findIndex((l) => l.id === lesson.id);
     const prevLesson = idx > 0 ? allLessons[idx - 1] : null;
     const nextLesson = idx < allLessons.length - 1 ? allLessons[idx + 1] : null;
@@ -3586,7 +3801,7 @@
         <nav class="breadcrumb" aria-label="Breadcrumb">
           <a href="#home">Trang chủ</a>
           <span class="breadcrumb-sep">/</span>
-          <a href="#hohap">Hô Hấp</a>
+          <a href="${mod.hash}">${escapeHtml(mod.name)}</a>
           <span class="breadcrumb-sep">/</span>
           <a href="#folder/${folder.id}">${folder.name}</a>
           <span class="breadcrumb-sep">/</span>
@@ -3817,9 +4032,11 @@
         const refreshBtn = document.getElementById("retry-refresh-btn");
         if (refreshBtn) refreshBtn.textContent = `🔄 Chỉ giữ các câu còn sai (${latestCnt})`;
         if (cfg.onWrongBankChange) cfg.onWrongBankChange();
-        // Also update Hô Hấp retry tab if present
-        const hohapRetryTab = document.querySelector('.seg-btn[data-tab="retry"]');
-        if (hohapRetryTab) hohapRetryTab.textContent = `🔁 Làm lại quiz sai (${getWrongCountAll()})`;
+        // Also update Module retry tab if present
+        const modRetryTab = document.querySelector('.seg-btn[data-tab="retry"]');
+        if (modRetryTab) {
+          modRetryTab.textContent = `🔁 Làm lại quiz sai (${getWrongQuestionsForModule(state.activeModuleId).length})`;
+        }
       },
       lessonFilters: cfg.lessonFilters
     });
@@ -4554,7 +4771,7 @@
         ${wrongComparison}
         <div class="q-book-quote">
           <div class="q-book-ref">
-            <span>📚 Trích dẫn sách: ${escapeHtml(item.ref || "Giáo trình Module Hô hấp")}</span>
+            <span>📚 Trích dẫn sách: ${escapeHtml(item.ref || `Giáo trình ${getLessonModule(item.refLid || item.lessonId).fullName}`)}</span>
             <a href="#lesson/${escapeHtml(item.refLid || item.lessonId)}/summary" class="q-open-book-link">📖 Xem bài giảng gốc →</a>
           </div>
           <blockquote>“${escapeHtml(item.quote || "Tham khảo nội dung chi tiết trong bài giảng tương ứng.")}”</blockquote>
@@ -4590,10 +4807,12 @@
 
   function renderSearchResults(query) {
     const q = query.trim().toLowerCase();
-    const matches = getSortedAllLessons().filter((lesson) => {
+    const matches = getAllLessonsAllModules().filter((lesson) => {
       if (!q) return true;
       const folder = getFolderById(lesson.folderId);
+      const mod = getLessonModule(lesson.id);
       const fullText = [
+        mod.name,
         lesson.code,
         lesson.title,
         lesson.fileName,
@@ -4615,12 +4834,16 @@
     searchResults.innerHTML = matches
       .map((lesson) => {
         const folder = getFolderById(lesson.folderId);
-        const qCount = (QUIZ[lesson.id] || []).length;
+        const mod = getLessonModule(lesson.id);
+        const qCount = ((mod.quiz && mod.quiz[lesson.id]) || []).length;
         return `
           <button type="button" class="search-item" data-lesson-id="${lesson.id}">
             <div>
-              <div class="search-item-title">${lesson.code}: ${lesson.title}</div>
-              <div class="search-item-sub">📁 ${folder.name} • <code>${escapeHtml(lesson.fileName)}</code> • 📝 ${qCount} câu Quiz</div>
+              <div class="search-item-title">
+                <span class="search-mod-badge is-${mod.id}">${escapeHtml(mod.name)}</span>
+                ${lesson.code}: ${lesson.title}
+              </div>
+              <div class="search-item-sub">📁 ${folder ? folder.name : ""} • <code>${escapeHtml(lesson.fileName)}</code> • 📝 ${qCount} câu Quiz</div>
             </div>
             <span style="color: var(--brand-purple); font-weight: 800; font-size: 13px;">Mở →</span>
           </button>
@@ -4645,41 +4868,59 @@
   const infoModal = document.getElementById("info-modal");
 
   function openProgressModal() {
-    const total = DATA.lessons.length;
-    const done = state.completed.size;
-    const pct = Math.round((done / total) * 100);
+    const allLessons = getAllLessonsAllModules();
+    const total = allLessons.length;
+    const done = allLessons.filter((l) => state.completed.has(l.id)).length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
     const totalWrong = getWrongCountAll();
 
-    const rows = DATA.folders
-      .map((f) => {
-        const lessons = getLessonsInFolder(f);
-        const fDone = lessons.filter((l) => state.completed.has(l.id)).length;
-        const fQuiz = getFolderQuiz(f).length;
-        const fWrong = getWrongQuestionsForFolder(f).length;
-        return `
-          <div class="progress-row">
-            <div>
-              <strong>${f.name}</strong>
-              <div style="font-size:12.5px; color:var(--text-muted);">${lessons.map((l) => l.code).join(", ")} • 📝 ${fQuiz} câu Quiz</div>
+    const moduleSectionsHtml = MODULE_ORDER.map((mid) => {
+      const mod = getModule(mid);
+      const mLessons = mod.data.lessons || [];
+      const mDone = mLessons.filter((l) => state.completed.has(l.id)).length;
+      const mWrong = getWrongQuestionsForModule(mid).length;
+      const rows = (mod.data.folders || [])
+        .map((f) => {
+          const lessons = getLessonsInFolder(f);
+          const fDone = lessons.filter((l) => state.completed.has(l.id)).length;
+          const fQuiz = getFolderQuiz(f).length;
+          const fWrong = getWrongQuestionsForFolder(f).length;
+          return `
+            <div class="progress-row">
+              <div>
+                <strong>${f.name}</strong>
+                <div style="font-size:12.5px; color:var(--text-muted);">${lessons.map((l) => l.code).join(", ")} • 📝 ${fQuiz} câu Quiz</div>
+              </div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                ${
+                  fWrong > 0
+                    ? `<a href="#folder/${f.id}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${fWrong} sai</a>`
+                    : ""
+                }
+                <span style="font-weight:800; color:${fDone === lessons.length ? "#16a34a" : "var(--brand-purple)"};">
+                  ${fDone}/${lessons.length}
+                </span>
+              </div>
             </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-              ${
-                fWrong > 0
-                  ? `<a href="#folder/${f.id}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${fWrong} sai</a>`
-                  : ""
-              }
-              <span style="font-weight:800; color:${fDone === lessons.length ? "#16a34a" : "var(--brand-purple)"};">
-                ${fDone}/${lessons.length}
-              </span>
-            </div>
+          `;
+        })
+        .join("");
+
+      return `
+        <div class="progress-module-head">
+          <span>📚 ${escapeHtml(mod.fullName)}</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            ${mWrong > 0 ? `<a href="${mod.hash}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${mWrong} sai</a>` : ""}
+            <span style="color:var(--brand-purple);">${mDone}/${mLessons.length} bài</span>
           </div>
-        `;
-      })
-      .join("");
+        </div>
+        <div>${rows}</div>
+      `;
+    }).join("");
 
     progressBody.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:baseline;">
-        <strong>Tổng tiến độ Module Hô Hấp</strong>
+        <strong>Tổng tiến độ (Hô Hấp &amp; Tiêu Hóa)</strong>
         <span style="font-size:18px; font-weight:800; color:var(--brand-purple);">${done}/${total} bài (${pct}%)</span>
       </div>
       <div class="progress-bar-wrap">
@@ -4689,11 +4930,11 @@
         totalWrong > 0
           ? `<div style="margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; background:#fef2f2; border:1px solid #fecaca; padding:10px 14px; border-radius:12px;">
                <span style="font-size:13.5px; font-weight:700; color:#991b1b;">🔁 Đang nhớ ${totalWrong} câu trắc nghiệm từng chọn sai</span>
-               <a href="#hohap/retry" class="action-btn" style="padding:5px 11px; font-size:12.5px; color:#dc2626;" data-close-prog="1">Làm lại ngay →</a>
+               <a href="${getModule(state.activeModuleId).hash}/retry" class="action-btn" style="padding:5px 11px; font-size:12.5px; color:#dc2626;" data-close-prog="1">Làm lại ngay →</a>
              </div>`
           : ""
       }
-      <div>${rows}</div>
+      ${moduleSectionsHtml}
     `;
 
     progressBody.querySelectorAll("[data-close-prog]").forEach((el) => {

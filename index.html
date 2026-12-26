@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Web Trắc Nghiệm — Module Hô Hấp</title>
+  <title>Web Trắc Nghiệm — Module Hô Hấp &amp; Tiêu Hóa</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261224c" />
+  <link rel="stylesheet" href="styles.css?v=20261226a" />
 </head>
 <body>
   <!-- Top Navigation Bar (FA Quiz Style) -->
@@ -40,7 +40,8 @@
       </a>
 
       <nav class="topbar-nav" aria-label="Điều hướng chính">
-        <a href="#hohap" class="nav-link" id="nav-hohap">LÝ THUYẾT HÔ HẤP</a>
+        <a href="#hohap" class="nav-link nav-module-link" id="nav-hohap">HÔ HẤP</a>
+        <a href="#tieuhoa" class="nav-link nav-module-link" id="nav-tieuhoa">TIÊU HÓA</a>
         <a href="#hohap/retry" class="nav-pill-wrong" id="nav-wrong-pill" title="Làm lại các câu quiz đã chọn sai">
           🔁 CÂU SAI <span id="nav-wrong-badge">0</span>
         </a>
@@ -48,7 +49,7 @@
           TÌM KIẾM
         </button>
         <button type="button" class="nav-pill-upgrade" id="open-progress-btn">
-          TIẾN ĐỘ <span id="nav-progress-badge">0/15</span>
+          TIẾN ĐỘ <span id="nav-progress-badge">0/32</span>
         </button>
         <button type="button" class="avatar-btn" id="open-info-btn" title="Thông tin nguồn tài liệu">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -74,7 +75,7 @@
         <input
           type="text"
           id="global-search-input"
-          placeholder="Tìm bài học, tên file (bai1.pdf...), thuật ngữ y khoa (COPD, surfactant, Kerley...)"
+          placeholder="Tìm bài học Hô Hấp &amp; Tiêu Hóa, tên file, thuật ngữ y khoa (COPD, mật, dạ dày, gan, PPI...)"
           autocomplete="off"
         />
         <button type="button" class="modal-close-btn" id="close-search-btn" aria-label="Đóng tìm kiếm">ESC</button>
@@ -88,7 +89,7 @@
     <div class="modal-card info-modal-card">
       <div class="info-modal-head">
         <div>
-          <span class="modal-eyebrow">MODULE HÔ HẤP • TBUMP</span>
+          <span class="modal-eyebrow">MODULE HÔ HẤP &amp; TIÊU HÓA • TBUMP</span>
           <h2 id="progress-modal-title">Tiến độ ôn tập Lý thuyết</h2>
         </div>
         <button type="button" class="icon-close-btn" id="close-progress-btn" aria-label="Đóng">✕</button>
@@ -103,17 +104,18 @@
       <div class="info-modal-head">
         <div>
           <span class="modal-eyebrow">NGUỒN DỮ LIỆU</span>
-          <h2 id="info-modal-title">Thư viện Lý thuyết Hô Hấp</h2>
+          <h2 id="info-modal-title">Thư viện Lý thuyết &amp; Trắc nghiệm</h2>
         </div>
         <button type="button" class="icon-close-btn" id="close-info-btn" aria-label="Đóng">✕</button>
       </div>
       <div class="info-modal-body">
-        <p>Trang web tổng hợp đầy đủ <strong>15 tài liệu gốc</strong> từ <code>E:\Hohap\Lý thuyết</code>, <strong>2.192 câu hỏi trắc nghiệm</strong> theo bài &amp; đề tổng hợp cùng <strong>171 câu hỏi Đề Leak</strong> chuẩn hóa từ toàn bộ kho <code>E:\Hohap\đề leak</code> — sát đề thi Module Hô hấp (Đại học Y Dược Thái Bình).</p>
+        <p>Trang web tổng hợp đầy đủ tài liệu lý thuyết gốc và ngân hàng câu hỏi trắc nghiệm cho <strong>2 Module lớn</strong> (Đại học Y Dược Thái Bình):</p>
         <ul class="info-list">
-          <li><strong>13 file PDF gốc</strong> (<code>bai1.pdf</code> → <code>bai13.pdf</code>), <strong>1 file Word</strong> (<code>bai14.doc</code>) và <strong>1 bài giảng PowerPoint</strong> (56 slide kèm 11 Case lâm sàng).</li>
-          <li><strong>Mục Trắc nghiệm tích hợp sẵn</strong> trong cả <strong>7 thư mục phân môn</strong>, <strong>15 bài học con</strong> và <strong>9 đề ôn tập</strong>: tự động chấm điểm <strong>thang 10</strong> khi hoàn thành, tạo đề ngẫu nhiên ưu tiên <strong>câu hay &amp; có ý nghĩa lâm sàng</strong>, tự cuộn xuống câu dưới và lưu câu sai để ôn lại.</li>
+          <li><strong>Module Hô Hấp:</strong> <strong>15 tài liệu gốc</strong> (7 thư mục phân môn), <strong>2.192 câu Trắc nghiệm</strong> theo bài &amp; đề ôn tập cùng <strong>171 câu Đề Leak</strong> chuẩn hóa.</li>
+          <li><strong>Module Tiêu Hóa:</strong> <strong>17 tài liệu PDF gốc</strong> từ <code>E:\Tai Lieu\Tieu Hoa</code> (7 thư mục phân môn) kèm tóm tắt trọng tâm, trình xem PDF tích hợp và ngân hàng trắc nghiệm chuẩn hóa.</li>
+          <li><strong>Hệ thống ôn thi thống nhất:</strong> Tự chấm điểm <strong>thang 10</strong>, <strong>Trộn đề thi thử 30/60 câu</strong> (ẩn đáp án tới khi nộp + lưu Lịch sử bài hay quên/sai), khóa đáp án chống sửa, tự cuộn xuống câu dưới và mục <strong>Làm lại quiz sai</strong> ở mọi phân môn &amp; bài học.</li>
         </ul>
-        <p class="info-tip">💡 Mẹo: Nhấn <kbd>Ctrl</kbd> + <kbd>K</kbd> bất cứ lúc nào để tìm nhanh từ khóa trong tất cả 15 bài học.</p>
+        <p class="info-tip">💡 Mẹo: Nhấn <kbd>Ctrl</kbd> + <kbd>K</kbd> bất cứ lúc nào để tìm nhanh từ khóa trong tất cả 32 bài học của cả 2 module.</p>
       </div>
     </div>
   </div>
@@ -149,9 +151,11 @@
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="data/hohap-data.js?v=20261224d"></script>
-  <script src="data/quiz-data.js?v=20261224d"></script>
-  <script src="data/leak-data.js?v=20261224d"></script>
-  <script src="app.js?v=20261224d"></script>
+  <script src="data/hohap-data.js?v=20261226a"></script>
+  <script src="data/quiz-data.js?v=20261226a"></script>
+  <script src="data/leak-data.js?v=20261226a"></script>
+  <script src="data/tieuhoa-data.js?v=20261226a"></script>
+  <script src="data/tieuhoa-quiz.js?v=20261226a"></script>
+  <script src="app.js?v=20261226a"></script>
 </body>
 </html>
