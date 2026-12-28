@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261226a" />
+  <link rel="stylesheet" href="styles.css?v=20261228a" />
 </head>
 <body>
   <!-- Top Navigation Bar (FA Quiz Style) -->
@@ -50,6 +50,10 @@
         </button>
         <button type="button" class="nav-pill-upgrade" id="open-progress-btn">
           TIẾN ĐỘ <span id="nav-progress-badge">0/32</span>
+        </button>
+        <button type="button" class="nav-pill-sync" id="open-sync-btn" title="Đăng nhập Tên + mã PIN 4 số để lưu &amp; đồng bộ dữ liệu đa thiết bị">
+          <span class="sync-dot" id="nav-sync-dot" aria-hidden="true"></span>
+          <span id="nav-sync-label">ĐỒNG BỘ</span>
         </button>
         <button type="button" class="avatar-btn" id="open-info-btn" title="Thông tin nguồn tài liệu">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -148,6 +152,20 @@
     </div>
   </div>
 
+  <!-- Cloud Sync & Account Modal (Supabase Name + 4-PIN) -->
+  <div class="modal-backdrop hidden" id="sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+    <div class="modal-card info-modal-card sync-modal-card">
+      <div class="info-modal-head">
+        <div>
+          <span class="modal-eyebrow">ĐỒNG BỘ ĐÁM MÂY • SUPABASE</span>
+          <h2 id="sync-modal-title">Lưu &amp; đồng bộ dữ liệu học tập</h2>
+        </div>
+        <button type="button" class="icon-close-btn" id="close-sync-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div id="sync-modal-body" class="sync-modal-body"></div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
@@ -156,6 +174,7 @@
   <script src="data/leak-data.js?v=20261226a"></script>
   <script src="data/tieuhoa-data.js?v=20261226a"></script>
   <script src="data/tieuhoa-quiz.js?v=20261226a"></script>
-  <script src="app.js?v=20261226a"></script>
+  <script src="data/cloud-sync.js?v=20261228a"></script>
+  <script src="app.js?v=20261228a"></script>
 </body>
 </html>

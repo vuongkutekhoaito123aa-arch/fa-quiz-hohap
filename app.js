@@ -89,6 +89,7 @@
     };
   }
 
+  const CLOUD = window.FAQUIZ_CLOUD || null;
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
@@ -130,6 +131,9 @@
     // Map uid -> { count: number, lastPicked: number, updatedAt: number }
     wrongBank: loadAndMigrateWrongBank(),
     mixHistory: loadJson(STORAGE_MIX_HISTORY_KEY, []),
+    cloudAccount: CLOUD ? CLOUD.loadAccount() : null,
+    syncStatus: CLOUD && CLOUD.loadAccount() ? "online" : "idle",
+    syncDirty: false,
     quizSessions: {},
     mixExamByModule: {
       hohap: createMixExamState(),
@@ -168,6 +172,7 @@
       // Ignore storage issues
     }
     updateTopBadges();
+    scheduleCloudPush();
   }
 
   function saveWrongBank() {
@@ -177,6 +182,7 @@
       // Ignore storage issues
     }
     updateTopBadges();
+    scheduleCloudPush();
   }
 
   function recordWrongAnswer(uid, pickedIdx) {
@@ -501,6 +507,7 @@
     } catch {
       // Ignore storage issues
     }
+    scheduleCloudPush();
   }
 
   function addMixHistoryRecord(record) {
@@ -3004,6 +3011,7 @@
           } catch {
             // Ignore storage issues
           }
+          scheduleCloudPush();
           asBtn.classList.toggle("is-primary", state.autoScroll);
           asBtn.textContent = state.autoScroll ? "⬇ Tự cuộn: Bật" : "⬇ Tự cuộn: Tắt";
         });
@@ -4919,6 +4927,18 @@
     }).join("");
 
     progressBody.innerHTML = `
+      <div class="sync-prog-banner ${state.cloudAccount ? "is-online" : ""}">
+        <span>
+          ${
+            state.cloudAccount
+              ? `☁️ Đang đồng bộ đám mây: <strong>${escapeHtml(state.cloudAccount.displayName)}</strong>`
+              : `☁️ Dữ liệu hiện chỉ lưu trên máy này — bật đồng bộ để không mất khi đổi thiết bị`
+          }
+        </span>
+        <button type="button" class="action-btn" id="prog-open-sync-btn" style="padding:5px 11px; font-size:12.5px;">
+          ${state.cloudAccount ? "Quản lý đồng bộ →" : "Bật đồng bộ ngay →"}
+        </button>
+      </div>
       <div style="display:flex; justify-content:space-between; align-items:baseline;">
         <strong>Tổng tiến độ (Hô Hấp &amp; Tiêu Hóa)</strong>
         <span style="font-size:18px; font-weight:800; color:var(--brand-purple);">${done}/${total} bài (${pct}%)</span>
@@ -4940,6 +4960,13 @@
     progressBody.querySelectorAll("[data-close-prog]").forEach((el) => {
       el.addEventListener("click", () => progressModal.classList.add("hidden"));
     });
+    const progSyncBtn = document.getElementById("prog-open-sync-btn");
+    if (progSyncBtn) {
+      progSyncBtn.addEventListener("click", () => {
+        progressModal.classList.add("hidden");
+        openSyncModal();
+      });
+    }
 
     progressModal.classList.remove("hidden");
   }
@@ -5179,6 +5206,413 @@
   }
 
   // --------------------------------------------------------------------------
+  // Supabase Cloud Sync Engine (Name + 4-PIN) & Manual JSON Backup
+  // --------------------------------------------------------------------------
+  const syncModal = document.getElementById("sync-modal");
+  const syncModalBody = document.getElementById("sync-modal-body");
+  let cloudPushTimer = null;
+
+  function updateSyncTopbar() {
+    const btn = document.getElementById("open-sync-btn");
+    const dot = document.getElementById("nav-sync-dot");
+    const lbl = document.getElementById("nav-sync-label");
+    if (!btn || !dot || !lbl) return;
+
+    const acc = state.cloudAccount;
+    btn.classList.toggle("is-connected", Boolean(acc));
+    dot.className = "sync-dot";
+    if (!acc) {
+      lbl.textContent = "ĐỒNG BỘ";
+    } else {
+      lbl.textContent = acc.displayName;
+      if (state.syncStatus === "syncing") dot.classList.add("is-syncing");
+      else if (state.syncStatus === "error") dot.classList.add("is-error");
+      else dot.classList.add("is-online");
+    }
+  }
+
+  function buildSyncPayload() {
+    return {
+      version: 1,
+      completed: [...state.completed],
+      wrongBank: state.wrongBank,
+      mixHistory: state.mixHistory.slice(0, 80),
+      autoScroll: Boolean(state.autoScroll),
+      clientUpdatedAt: Date.now()
+    };
+  }
+
+  function persistLocalWithoutCloudPush() {
+    try {
+      localStorage.setItem(STORAGE_DONE_KEY, JSON.stringify([...state.completed]));
+      localStorage.setItem(STORAGE_WRONG_KEY, JSON.stringify(state.wrongBank));
+      localStorage.setItem(STORAGE_MIX_HISTORY_KEY, JSON.stringify(state.mixHistory.slice(0, 80)));
+      localStorage.setItem(STORAGE_AUTOSCROLL_KEY, JSON.stringify(Boolean(state.autoScroll)));
+    } catch {
+      // Ignore storage issues
+    }
+    updateTopBadges();
+  }
+
+  function applyCloudData(cloudData, mode) {
+    if (!cloudData || typeof cloudData !== "object") return false;
+    const hasCompleted = Array.isArray(cloudData.completed);
+    const hasWrong = cloudData.wrongBank && typeof cloudData.wrongBank === "object" && !Array.isArray(cloudData.wrongBank);
+    const hasHist = Array.isArray(cloudData.mixHistory);
+    if (!hasCompleted && !hasWrong && !hasHist && typeof cloudData.autoScroll !== "boolean") {
+      return false;
+    }
+
+    if (mode === "replace") {
+      if (hasCompleted) state.completed = new Set(cloudData.completed);
+      if (hasWrong) state.wrongBank = { ...cloudData.wrongBank };
+      if (hasHist) state.mixHistory = cloudData.mixHistory.slice(0, 80);
+      if (typeof cloudData.autoScroll === "boolean") state.autoScroll = cloudData.autoScroll;
+    } else {
+      // Smart union merge (never drops existing local progress on sign-in!)
+      if (hasCompleted) {
+        cloudData.completed.forEach((id) => state.completed.add(id));
+      }
+      if (hasWrong) {
+        Object.keys(cloudData.wrongBank).forEach((uid) => {
+          const cw = cloudData.wrongBank[uid];
+          const lw = state.wrongBank[uid];
+          if (!lw) {
+            state.wrongBank[uid] = cw;
+          } else {
+            const cUpd = Number(cw && cw.updatedAt) || 0;
+            const lUpd = Number(lw && lw.updatedAt) || 0;
+            state.wrongBank[uid] = cUpd >= lUpd ? cw : lw;
+          }
+        });
+      }
+      if (hasHist) {
+        const byId = new Map();
+        [...state.mixHistory, ...cloudData.mixHistory].forEach((rec) => {
+          if (rec && rec.id && !byId.has(rec.id)) {
+            byId.set(rec.id, rec);
+          }
+        });
+        state.mixHistory = [...byId.values()]
+          .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
+          .slice(0, 80);
+      }
+      if (typeof cloudData.autoScroll === "boolean") {
+        state.autoScroll = cloudData.autoScroll;
+      }
+    }
+
+    persistLocalWithoutCloudPush();
+    return true;
+  }
+
+  async function pushToCloudNow(keepalive) {
+    if (!CLOUD || !state.cloudAccount) return false;
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+    state.syncStatus = "syncing";
+    updateSyncTopbar();
+    try {
+      const res = await CLOUD.saveData(state.cloudAccount, buildSyncPayload(), Boolean(keepalive));
+      if (res && res.ok) {
+        state.syncDirty = false;
+        state.syncStatus = "online";
+        updateSyncTopbar();
+        return true;
+      }
+      state.syncStatus = "error";
+      updateSyncTopbar();
+      return false;
+    } catch {
+      state.syncStatus = "error";
+      updateSyncTopbar();
+      return false;
+    }
+  }
+
+  function scheduleCloudPush() {
+    if (!CLOUD || !state.cloudAccount) return;
+    state.syncDirty = true;
+    state.syncStatus = "syncing";
+    updateSyncTopbar();
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = setTimeout(() => {
+      pushToCloudNow(false);
+    }, 800);
+  }
+
+  async function pullFromCloudOnBoot() {
+    if (!CLOUD || !state.cloudAccount) return;
+    state.syncStatus = "syncing";
+    updateSyncTopbar();
+    try {
+      const res = await CLOUD.loadData(state.cloudAccount);
+      if (res && res.ok) {
+        const hadData = applyCloudData(res.data, state.syncDirty ? "merge" : "replace");
+        state.syncStatus = "online";
+        updateSyncTopbar();
+        if (state.syncDirty) {
+          await pushToCloudNow(false);
+        } else if (hadData) {
+          render();
+        }
+      } else {
+        state.syncStatus = "error";
+        updateSyncTopbar();
+      }
+    } catch {
+      state.syncStatus = "error";
+      updateSyncTopbar();
+    }
+  }
+
+  function exportBackupJson() {
+    const payload = buildSyncPayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `web-trac-nghiem-backup-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast("Đã tải file sao lưu .json về máy!");
+  }
+
+  function importBackupJsonFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || "{}"));
+        const applied = applyCloudData(parsed, "merge");
+        if (!applied) {
+          showToast("File JSON không đúng định dạng sao lưu của Web Trắc Nghiệm.");
+          return;
+        }
+        if (state.cloudAccount) {
+          await pushToCloudNow(false);
+        }
+        render();
+        renderSyncModalBody();
+        showToast("Khôi phục dữ liệu từ file sao lưu thành công!");
+      } catch {
+        showToast("Không thể đọc file JSON sao lưu.");
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  }
+
+  function closeSyncModal() {
+    if (syncModal) syncModal.classList.add("hidden");
+  }
+
+  function openSyncModal() {
+    if (!syncModal || !syncModalBody) return;
+    renderSyncModalBody();
+    syncModal.classList.remove("hidden");
+  }
+
+  function renderSyncModalBody(errorMsg) {
+    if (!syncModalBody) return;
+    const acc = state.cloudAccount;
+    const totalLessons = getAllLessonsAllModules().length;
+    const doneCount = getAllLessonsAllModules().filter((l) => state.completed.has(l.id)).length;
+    const wrongCount = getWrongCountAll();
+    const histCount = state.mixHistory.length;
+
+    const backupHtml = `
+      <hr class="sync-divider" />
+      <div class="sync-backup-box">
+        <div class="sync-backup-title">💾 Sao lưu thủ công (File .json)</div>
+        <div class="sync-actions-row">
+          <button type="button" class="action-btn" id="sync-export-json-btn">📤 Tải file sao lưu .json</button>
+          <label class="action-btn" for="sync-import-json-input" style="cursor:pointer;">📥 Khôi phục từ .json</label>
+          <input type="file" id="sync-import-json-input" accept="application/json,.json" style="display:none;" />
+        </div>
+      </div>
+    `;
+
+    if (!acc) {
+      syncModalBody.innerHTML = `
+        <div class="sync-intro-note">
+          Nhập <strong>Tên của bạn</strong> + <strong>mã PIN 4 chữ số</strong> để lưu toàn bộ tiến độ học, câu sai và lịch sử trộn đề lên đám mây <strong>Supabase</strong>. Nếu tên chưa tồn tại, hệ thống sẽ tự tạo tài khoản mới; mở trên điện thoại hoặc máy tính khác nhập đúng Tên &amp; PIN là đồng bộ ngay!
+        </div>
+
+        ${errorMsg ? `<div class="sync-error-box">⚠️ ${escapeHtml(errorMsg)}</div>` : ""}
+
+        <form class="sync-form" id="sync-auth-form">
+          <div class="sync-field">
+            <label for="sync-name-input">Tên của bạn (2–40 ký tự)</label>
+            <input
+              type="text"
+              id="sync-name-input"
+              class="sync-input"
+              placeholder="Ví dụ: Minh Y2"
+              maxlength="40"
+              autocomplete="username"
+              required
+            />
+          </div>
+          <div class="sync-field">
+            <label for="sync-pin-input">Mã PIN 4 chữ số</label>
+            <input
+              type="password"
+              id="sync-pin-input"
+              class="sync-input is-pin"
+              placeholder="••••"
+              inputmode="numeric"
+              pattern="[0-9]{4}"
+              maxlength="4"
+              autocomplete="current-password"
+              required
+            />
+          </div>
+          <button type="submit" class="sync-submit-btn" id="sync-submit-btn">
+            ☁️ Đăng nhập / Tạo tài khoản &amp; Đồng bộ
+          </button>
+        </form>
+        ${backupHtml}
+      `;
+
+      const form = document.getElementById("sync-auth-form");
+      const nameInput = document.getElementById("sync-name-input");
+      const pinInput = document.getElementById("sync-pin-input");
+      const submitBtn = document.getElementById("sync-submit-btn");
+
+      if (pinInput) {
+        pinInput.addEventListener("input", () => {
+          pinInput.value = pinInput.value.replace(/\D/g, "").slice(0, 4);
+        });
+      }
+
+      if (form) {
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          if (!CLOUD) {
+            renderSyncModalBody("Không tìm thấy mô-đun kết nối đám mây.");
+            return;
+          }
+          const nameVal = nameInput.value.trim();
+          const pinVal = pinInput.value.trim();
+          submitBtn.disabled = true;
+          submitBtn.textContent = "⏳ Đang kết nối Supabase...";
+          try {
+            const res = await CLOUD.auth(nameVal, pinVal);
+            if (!res.ok) {
+              renderSyncModalBody(res.error || "Đăng nhập thất bại.");
+              return;
+            }
+            state.cloudAccount = res.account;
+            state.syncStatus = "online";
+            // Merge cloud data with any local progress, then push unified state up!
+            applyCloudData(res.cloudData, "merge");
+            await pushToCloudNow(false);
+            render();
+            renderSyncModalBody();
+            showToast(
+              res.isNew
+                ? `Đã tạo tài khoản “${res.account.displayName}” và lưu dữ liệu lên đám mây!`
+                : `Chào mừng trở lại, ${res.account.displayName}! Đã đồng bộ dữ liệu thành công.`
+            );
+          } catch (err) {
+            renderSyncModalBody(`Lỗi kết nối: ${err && err.message ? err.message : "Vui lòng thử lại."}`);
+          }
+        });
+      }
+    } else {
+      const lastSyncText = acc.lastSyncAt ? formatDateTime(new Date(acc.lastSyncAt).getTime()) : "Vừa xong";
+      const statusLabel =
+        state.syncStatus === "syncing"
+          ? "⏳ Đang đồng bộ..."
+          : state.syncStatus === "error"
+            ? "⚠️ Chờ kết nối lại"
+            : "✓ Đã đồng bộ tự động";
+
+      syncModalBody.innerHTML = `
+        <div class="sync-account-card">
+          <div>
+            <div class="sync-account-name">☁️ ${escapeHtml(acc.displayName)}</div>
+            <div class="sync-account-meta">
+              ID: <code>@${escapeHtml(acc.userKey)}</code> • ${statusLabel} (${escapeHtml(lastSyncText)})
+            </div>
+          </div>
+          <span class="done-badge">Đang bật Cloud</span>
+        </div>
+
+        <div class="sync-stats-row">
+          <div class="sync-stat-box">
+            <strong>${doneCount}/${totalLessons}</strong>
+            <span>Bài đã học</span>
+          </div>
+          <div class="sync-stat-box">
+            <strong>${wrongCount}</strong>
+            <span>Câu sai đang nhớ</span>
+          </div>
+          <div class="sync-stat-box">
+            <strong>${histCount}</strong>
+            <span>Lịch sử trộn đề</span>
+          </div>
+        </div>
+
+        <div class="sync-actions-row">
+          <button type="button" class="action-btn is-primary" id="sync-now-btn">🔄 Đồng bộ ngay</button>
+          <button type="button" class="action-btn" id="sync-logout-btn" style="color:#b91c1c;">🚪 Đăng xuất tài khoản</button>
+        </div>
+        ${backupHtml}
+      `;
+
+      const syncNowBtn = document.getElementById("sync-now-btn");
+      if (syncNowBtn) {
+        syncNowBtn.addEventListener("click", async () => {
+          syncNowBtn.disabled = true;
+          syncNowBtn.textContent = "⏳ Đang đồng bộ...";
+          try {
+            const pulled = await CLOUD.loadData(state.cloudAccount);
+            if (pulled && pulled.ok) {
+              applyCloudData(pulled.data, "merge");
+            }
+            const ok = await pushToCloudNow(false);
+            render();
+            renderSyncModalBody();
+            showToast(ok ? "Đã đồng bộ dữ liệu 2 chiều với Supabase thành công!" : "Không thể kết nối máy chủ đồng bộ.");
+          } catch {
+            renderSyncModalBody();
+            showToast("Không thể kết nối máy chủ đồng bộ lúc này.");
+          }
+        });
+      }
+
+      const logoutBtn = document.getElementById("sync-logout-btn");
+      if (logoutBtn) {
+        logoutBtn.addEventListener("click", () => {
+          clearTimeout(cloudPushTimer);
+          CLOUD.saveAccount(null);
+          state.cloudAccount = null;
+          state.syncStatus = "idle";
+          state.syncDirty = false;
+          updateSyncTopbar();
+          renderSyncModalBody();
+          showToast("Đã đăng xuất khỏi tài khoản đám mây (dữ liệu trên máy vẫn được giữ nguyên).");
+        });
+      }
+    }
+
+    const expBtn = document.getElementById("sync-export-json-btn");
+    if (expBtn) expBtn.addEventListener("click", exportBackupJson);
+    const impInput = document.getElementById("sync-import-json-input");
+    if (impInput) {
+      impInput.addEventListener("change", (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (f) importBackupJsonFile(f);
+        e.target.value = "";
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // Event Listeners & Boot
   // --------------------------------------------------------------------------
   document.getElementById("open-search-btn").addEventListener("click", openSearchModal);
@@ -5216,6 +5650,27 @@
     });
   }
 
+  const openSyncBtn = document.getElementById("open-sync-btn");
+  if (openSyncBtn) openSyncBtn.addEventListener("click", openSyncModal);
+  const closeSyncBtn = document.getElementById("close-sync-btn");
+  if (closeSyncBtn) closeSyncBtn.addEventListener("click", closeSyncModal);
+  if (syncModal) {
+    syncModal.addEventListener("click", (e) => {
+      if (e.target === syncModal) closeSyncModal();
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && state.syncDirty && state.cloudAccount) {
+      pushToCloudNow(true);
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    if (state.syncDirty && state.cloudAccount) {
+      pushToCloudNow(true);
+    }
+  });
+
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -5226,11 +5681,14 @@
       infoModal.classList.add("hidden");
       closeQuizResultModal();
       closeMixConfirmModal();
+      closeSyncModal();
     }
   });
 
   window.addEventListener("hashchange", render);
 
   updateTopBadges();
+  updateSyncTopbar();
   render();
+  pullFromCloudOnBoot();
 })();
