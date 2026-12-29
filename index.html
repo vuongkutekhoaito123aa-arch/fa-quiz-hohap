@@ -7,9 +7,89 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261228a" />
+  <link rel="stylesheet" href="styles.css?v=20261229a" />
 </head>
-<body>
+<body class="is-auth-locked">
+  <!-- Mandatory Full-Screen Login Gate (blocks app until authenticated) -->
+  <div class="auth-gate" id="auth-gate" role="dialog" aria-modal="true" aria-labelledby="auth-gate-title">
+    <div class="auth-gate-card">
+      <div class="auth-gate-brand">
+        <span class="brand-logo auth-gate-logo" aria-hidden="true">
+          <svg viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="faGradGate" x1="0" y1="0" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#B1A5FF" />
+                <stop offset="55%" stop-color="#7B61FF" />
+                <stop offset="100%" stop-color="#5B3EE8" />
+              </linearGradient>
+            </defs>
+            <rect width="44" height="44" rx="11" fill="url(#faGradGate)" />
+            <path d="M9 21.5L22 10L35 21.5V34C35 35.6569 33.6569 37 32 37H12C10.3431 37 9 35.6569 9 34V21.5Z" fill="#E9E4FF" fill-opacity="0.92"/>
+            <path d="M11 20.5L22 10.8L33 20.5" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="17" cy="25.5" r="2.2" fill="#2E1A6B"/>
+            <circle cx="27" cy="25.5" r="2.2" fill="#2E1A6B"/>
+            <circle cx="17.7" cy="24.8" r="0.7" fill="#FFFFFF"/>
+            <circle cx="27.7" cy="24.8" r="0.7" fill="#FFFFFF"/>
+            <path d="M19.8 29.2C20.6 30.3 23.4 30.3 24.2 29.2" stroke="#4C33B3" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <div>
+          <h1 id="auth-gate-title"><span class="brand-fa">Web</span> <span class="brand-quiz">Trắc Nghiệm</span></h1>
+          <p class="auth-gate-sub">Module Hô Hấp &amp; Tiêu Hóa • Y Dược Thái Bình</p>
+        </div>
+      </div>
+
+      <div id="auth-gate-loading" class="auth-gate-loading hidden">
+        <div class="auth-spinner" aria-hidden="true"></div>
+        <p>Đang xác thực phiên đăng nhập...</p>
+      </div>
+
+      <form id="auth-login-form" class="sync-form">
+        <div class="auth-gate-notice">
+          🔒 Đăng nhập bằng <strong>tài khoản &amp; mật khẩu</strong> do Quản trị viên cấp để vào học và tự động đồng bộ tiến độ đa thiết bị.
+        </div>
+
+        <div id="auth-error-box" class="sync-error-box hidden"></div>
+
+        <div class="sync-field">
+          <label for="auth-username-input">Tên đăng nhập</label>
+          <input
+            type="text"
+            id="auth-username-input"
+            class="sync-input"
+            placeholder="Nhập tên đăng nhập..."
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+        </div>
+
+        <div class="sync-field">
+          <label for="auth-password-input">Mật khẩu</label>
+          <div class="auth-pass-wrap">
+            <input
+              type="password"
+              id="auth-password-input"
+              class="sync-input"
+              placeholder="Nhập mật khẩu..."
+              autocomplete="current-password"
+              required
+            />
+            <button type="button" class="auth-eye-btn" id="auth-toggle-pass-btn" aria-label="Hiện/ẩn mật khẩu" title="Hiện/ẩn mật khẩu">👁️</button>
+          </div>
+        </div>
+
+        <button type="submit" class="sync-submit-btn" id="auth-submit-btn">
+          🔐 Đăng nhập vào học ngay
+        </button>
+
+        <p class="auth-gate-foot">
+          Hệ thống không mở đăng ký công khai. Chưa có tài khoản? Vui lòng liên hệ <strong>Quản trị viên (Admin)</strong> để được cấp.
+        </p>
+      </form>
+    </div>
+  </div>
   <!-- Top Navigation Bar (FA Quiz Style) -->
   <header class="topbar">
     <div class="topbar-inner">
@@ -51,9 +131,12 @@
         <button type="button" class="nav-pill-upgrade" id="open-progress-btn">
           TIẾN ĐỘ <span id="nav-progress-badge">0/32</span>
         </button>
-        <button type="button" class="nav-pill-sync" id="open-sync-btn" title="Đăng nhập Tên + mã PIN 4 số để lưu &amp; đồng bộ dữ liệu đa thiết bị">
+        <button type="button" class="nav-pill-admin hidden" id="open-admin-btn" title="Quản lý &amp; tạo tài khoản người dùng (Chỉ Admin)">
+          👑 QUẢN TRỊ
+        </button>
+        <button type="button" class="nav-pill-sync" id="open-sync-btn" title="Tài khoản, đổi mật khẩu &amp; đồng bộ đám mây">
           <span class="sync-dot" id="nav-sync-dot" aria-hidden="true"></span>
-          <span id="nav-sync-label">ĐỒNG BỘ</span>
+          <span id="nav-sync-label">TÀI KHOẢN</span>
         </button>
         <button type="button" class="avatar-btn" id="open-info-btn" title="Thông tin nguồn tài liệu">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -152,17 +235,31 @@
     </div>
   </div>
 
-  <!-- Cloud Sync & Account Modal (Supabase Name + 4-PIN) -->
+  <!-- Account & Cloud Sync Modal -->
   <div class="modal-backdrop hidden" id="sync-modal" role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
     <div class="modal-card info-modal-card sync-modal-card">
       <div class="info-modal-head">
         <div>
-          <span class="modal-eyebrow">ĐỒNG BỘ ĐÁM MÂY • SUPABASE</span>
-          <h2 id="sync-modal-title">Lưu &amp; đồng bộ dữ liệu học tập</h2>
+          <span class="modal-eyebrow">TÀI KHOẢN &amp; ĐỒNG BỘ SUPABASE</span>
+          <h2 id="sync-modal-title">Tài khoản học tập</h2>
         </div>
         <button type="button" class="icon-close-btn" id="close-sync-btn" aria-label="Đóng">✕</button>
       </div>
       <div id="sync-modal-body" class="sync-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Admin-Only User Management Modal -->
+  <div class="modal-backdrop hidden" id="admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+    <div class="modal-card admin-modal-card">
+      <div class="info-modal-head">
+        <div>
+          <span class="modal-eyebrow">QUẢN TRỊ HỆ THỐNG • CHỈ DÀNH CHO ADMIN</span>
+          <h2 id="admin-modal-title">👑 Quản lý tài khoản người dùng</h2>
+        </div>
+        <button type="button" class="icon-close-btn" id="close-admin-btn" aria-label="Đóng">✕</button>
+      </div>
+      <div id="admin-modal-body" class="admin-modal-body"></div>
     </div>
   </div>
 
@@ -174,7 +271,7 @@
   <script src="data/leak-data.js?v=20261226a"></script>
   <script src="data/tieuhoa-data.js?v=20261226a"></script>
   <script src="data/tieuhoa-quiz.js?v=20261226a"></script>
-  <script src="data/cloud-sync.js?v=20261228a"></script>
-  <script src="app.js?v=20261228a"></script>
+  <script src="data/cloud-sync.js?v=20261229a"></script>
+  <script src="app.js?v=20261229a"></script>
 </body>
 </html>

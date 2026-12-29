@@ -89,7 +89,7 @@
     };
   }
 
-  const CLOUD = window.FAQUIZ_CLOUD || null;
+  const AUTH = window.FAQUIZ_AUTH || null;
   const STORAGE_DONE_KEY = "faquiz_hohap_completed_v1";
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
@@ -126,14 +126,22 @@
     readerMode: "summary", // "summary" | "pdf" | "split" | "quiz" | "retry"
     darkReader: false,
     fontSize: 15,
-    autoScroll: loadJson(STORAGE_AUTOSCROLL_KEY, true),
-    completed: new Set(loadJson(STORAGE_DONE_KEY, [])),
+    autoScroll: true,
+    completed: new Set(),
     // Map uid -> { count: number, lastPicked: number, updatedAt: number }
-    wrongBank: loadAndMigrateWrongBank(),
-    mixHistory: loadJson(STORAGE_MIX_HISTORY_KEY, []),
-    cloudAccount: CLOUD ? CLOUD.loadAccount() : null,
-    syncStatus: CLOUD && CLOUD.loadAccount() ? "online" : "idle",
+    wrongBank: {},
+    mixHistory: [],
+    authSession: null, // { token, user: { id, username, display_name, role }, lastSyncAt }
+    syncStatus: "idle", // "idle" | "syncing" | "online" | "error"
     syncDirty: false,
+    adminState: {
+      users: [],
+      loading: false,
+      query: "",
+      resetTargetId: null,
+      confirmDeleteId: null,
+      lastCreatedCred: null // { username, displayName, password, role, actionLabel }
+    },
     quizSessions: {},
     mixExamByModule: {
       hohap: createMixExamState(),
@@ -1222,6 +1230,11 @@
   // --------------------------------------------------------------------------
   function render() {
     const root = document.getElementById("app-root");
+    if (!state.authSession) {
+      stopMixTimer();
+      if (root) root.innerHTML = "";
+      return;
+    }
     const route = parseRoute();
 
     // Resolve active module for topbar highlight & wrong pill link
@@ -4926,17 +4939,15 @@
       `;
     }).join("");
 
+    const curUser = state.authSession && state.authSession.user;
     progressBody.innerHTML = `
-      <div class="sync-prog-banner ${state.cloudAccount ? "is-online" : ""}">
+      <div class="sync-prog-banner is-online">
         <span>
-          ${
-            state.cloudAccount
-              ? `☁️ Đang đồng bộ đám mây: <strong>${escapeHtml(state.cloudAccount.displayName)}</strong>`
-              : `☁️ Dữ liệu hiện chỉ lưu trên máy này — bật đồng bộ để không mất khi đổi thiết bị`
-          }
+          ☁️ Đang đồng bộ đám mây: <strong>${escapeHtml(curUser ? curUser.display_name : "")}</strong>
+          ${curUser ? ` (<code>@${escapeHtml(curUser.username)}</code>)` : ""}
         </span>
         <button type="button" class="action-btn" id="prog-open-sync-btn" style="padding:5px 11px; font-size:12.5px;">
-          ${state.cloudAccount ? "Quản lý đồng bộ →" : "Bật đồng bộ ngay →"}
+          Tài khoản &amp; Đồng bộ →
         </button>
       </div>
       <div style="display:flex; justify-content:space-between; align-items:baseline;">
@@ -5206,25 +5217,98 @@
   }
 
   // --------------------------------------------------------------------------
-  // Supabase Cloud Sync Engine (Name + 4-PIN) & Manual JSON Backup
+  // Mandatory Login Gate, Token Cloud Sync & Admin-Only User Management
   // --------------------------------------------------------------------------
+  const authGate = document.getElementById("auth-gate");
+  const authGateLoading = document.getElementById("auth-gate-loading");
+  const authLoginForm = document.getElementById("auth-login-form");
+  const authErrorBox = document.getElementById("auth-error-box");
+  const authUsernameInput = document.getElementById("auth-username-input");
+  const authPasswordInput = document.getElementById("auth-password-input");
+  const authSubmitBtn = document.getElementById("auth-submit-btn");
+  const authTogglePassBtn = document.getElementById("auth-toggle-pass-btn");
+
   const syncModal = document.getElementById("sync-modal");
   const syncModalBody = document.getElementById("sync-modal-body");
+  const adminModal = document.getElementById("admin-modal");
+  const adminModalBody = document.getElementById("admin-modal-body");
   let cloudPushTimer = null;
+
+  function setAuthGateError(msg) {
+    if (!authErrorBox) return;
+    if (!msg) {
+      authErrorBox.classList.add("hidden");
+      authErrorBox.textContent = "";
+    } else {
+      authErrorBox.classList.remove("hidden");
+      authErrorBox.textContent = `⚠️ ${msg}`;
+    }
+  }
+
+  function showAuthGate(errorMsg, isLoading) {
+    document.body.classList.add("is-auth-locked");
+    if (authGate) authGate.classList.remove("hidden");
+    if (authGateLoading) authGateLoading.classList.toggle("hidden", !isLoading);
+    if (authLoginForm) authLoginForm.classList.toggle("hidden", Boolean(isLoading));
+    setAuthGateError(errorMsg || "");
+    closeSearchModal();
+    if (progressModal) progressModal.classList.add("hidden");
+    if (infoModal) infoModal.classList.add("hidden");
+    closeQuizResultModal();
+    closeMixConfirmModal();
+    closeSyncModal();
+    closeAdminModal();
+    const root = document.getElementById("app-root");
+    if (root) root.innerHTML = "";
+    if (!isLoading && authUsernameInput) {
+      setTimeout(() => authUsernameInput.focus(), 40);
+    }
+  }
+
+  function hideAuthGate() {
+    document.body.classList.remove("is-auth-locked");
+    if (authGate) authGate.classList.add("hidden");
+    setAuthGateError("");
+  }
+
+  function clearLocalStudyState() {
+    state.completed = new Set();
+    state.wrongBank = {};
+    state.mixHistory = [];
+    state.autoScroll = true;
+    state.quizSessions = {};
+    state.mixExamByModule = {
+      hohap: createMixExamState(),
+      tieuhoa: createMixExamState()
+    };
+    try {
+      localStorage.removeItem(STORAGE_DONE_KEY);
+      localStorage.removeItem(STORAGE_WRONG_KEY);
+      localStorage.removeItem(STORAGE_MIX_HISTORY_KEY);
+    } catch {
+      // Ignore storage issues
+    }
+  }
 
   function updateSyncTopbar() {
     const btn = document.getElementById("open-sync-btn");
     const dot = document.getElementById("nav-sync-dot");
     const lbl = document.getElementById("nav-sync-label");
+    const admBtn = document.getElementById("open-admin-btn");
+    const sess = state.authSession;
+    const isAdmin = Boolean(sess && sess.user && sess.user.role === "admin");
+
+    if (admBtn) {
+      admBtn.classList.toggle("hidden", !isAdmin);
+    }
     if (!btn || !dot || !lbl) return;
 
-    const acc = state.cloudAccount;
-    btn.classList.toggle("is-connected", Boolean(acc));
+    btn.classList.toggle("is-connected", Boolean(sess));
     dot.className = "sync-dot";
-    if (!acc) {
-      lbl.textContent = "ĐỒNG BỘ";
+    if (!sess || !sess.user) {
+      lbl.textContent = "TÀI KHOẢN";
     } else {
-      lbl.textContent = acc.displayName;
+      lbl.textContent = sess.user.display_name || sess.user.username;
       if (state.syncStatus === "syncing") dot.classList.add("is-syncing");
       else if (state.syncStatus === "error") dot.classList.add("is-error");
       else dot.classList.add("is-online");
@@ -5255,31 +5339,32 @@
   }
 
   function applyCloudData(cloudData, mode) {
-    if (!cloudData || typeof cloudData !== "object") return false;
-    const hasCompleted = Array.isArray(cloudData.completed);
-    const hasWrong = cloudData.wrongBank && typeof cloudData.wrongBank === "object" && !Array.isArray(cloudData.wrongBank);
-    const hasHist = Array.isArray(cloudData.mixHistory);
-    if (!hasCompleted && !hasWrong && !hasHist && typeof cloudData.autoScroll !== "boolean") {
-      return false;
-    }
+    const src = cloudData && typeof cloudData === "object" ? cloudData : {};
+    const hasCompleted = Array.isArray(src.completed);
+    const hasWrong = src.wrongBank && typeof src.wrongBank === "object" && !Array.isArray(src.wrongBank);
+    const hasHist = Array.isArray(src.mixHistory);
 
     if (mode === "replace") {
-      if (hasCompleted) state.completed = new Set(cloudData.completed);
-      if (hasWrong) state.wrongBank = { ...cloudData.wrongBank };
-      if (hasHist) state.mixHistory = cloudData.mixHistory.slice(0, 80);
-      if (typeof cloudData.autoScroll === "boolean") state.autoScroll = cloudData.autoScroll;
+      state.completed = new Set(hasCompleted ? src.completed : []);
+      state.wrongBank = hasWrong ? { ...src.wrongBank } : {};
+      state.mixHistory = hasHist ? src.mixHistory.slice(0, 80) : [];
+      state.autoScroll = typeof src.autoScroll === "boolean" ? src.autoScroll : true;
+      state.quizSessions = {};
+      state.mixExamByModule = {
+        hohap: createMixExamState(),
+        tieuhoa: createMixExamState()
+      };
     } else {
-      // Smart union merge (never drops existing local progress on sign-in!)
-      if (hasCompleted) {
-        cloudData.completed.forEach((id) => state.completed.add(id));
+      if (!hasCompleted && !hasWrong && !hasHist && typeof src.autoScroll !== "boolean") {
+        return false;
       }
+      if (hasCompleted) src.completed.forEach((id) => state.completed.add(id));
       if (hasWrong) {
-        Object.keys(cloudData.wrongBank).forEach((uid) => {
-          const cw = cloudData.wrongBank[uid];
+        Object.keys(src.wrongBank).forEach((uid) => {
+          const cw = src.wrongBank[uid];
           const lw = state.wrongBank[uid];
-          if (!lw) {
-            state.wrongBank[uid] = cw;
-          } else {
+          if (!lw) state.wrongBank[uid] = cw;
+          else {
             const cUpd = Number(cw && cw.updatedAt) || 0;
             const lUpd = Number(lw && lw.updatedAt) || 0;
             state.wrongBank[uid] = cUpd >= lUpd ? cw : lw;
@@ -5288,37 +5373,51 @@
       }
       if (hasHist) {
         const byId = new Map();
-        [...state.mixHistory, ...cloudData.mixHistory].forEach((rec) => {
-          if (rec && rec.id && !byId.has(rec.id)) {
-            byId.set(rec.id, rec);
-          }
+        [...state.mixHistory, ...src.mixHistory].forEach((rec) => {
+          if (rec && rec.id && !byId.has(rec.id)) byId.set(rec.id, rec);
         });
         state.mixHistory = [...byId.values()]
           .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
           .slice(0, 80);
       }
-      if (typeof cloudData.autoScroll === "boolean") {
-        state.autoScroll = cloudData.autoScroll;
-      }
+      if (typeof src.autoScroll === "boolean") state.autoScroll = src.autoScroll;
     }
 
     persistLocalWithoutCloudPush();
     return true;
   }
 
+  function handleSessionRevoked(msg) {
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+    if (AUTH) AUTH.saveSession(null);
+    state.authSession = null;
+    state.syncStatus = "idle";
+    state.syncDirty = false;
+    clearLocalStudyState();
+    updateSyncTopbar();
+    updateTopBadges();
+    showAuthGate(msg || "Phiên đăng nhập đã hết hạn hoặc tài khoản đã bị khóa.", false);
+  }
+
   async function pushToCloudNow(keepalive) {
-    if (!CLOUD || !state.cloudAccount) return false;
+    if (!AUTH || !state.authSession || !state.authSession.token) return false;
     clearTimeout(cloudPushTimer);
     cloudPushTimer = null;
     state.syncStatus = "syncing";
     updateSyncTopbar();
     try {
-      const res = await CLOUD.saveData(state.cloudAccount, buildSyncPayload(), Boolean(keepalive));
+      const res = await AUTH.saveData(state.authSession.token, buildSyncPayload(), Boolean(keepalive));
       if (res && res.ok) {
+        state.authSession.lastSyncAt = res.updated_at || new Date().toISOString();
         state.syncDirty = false;
         state.syncStatus = "online";
         updateSyncTopbar();
         return true;
+      }
+      if (res && res.error && /không hợp lệ|hết hạn|bị khóa/i.test(res.error)) {
+        handleSessionRevoked(res.error);
+        return false;
       }
       state.syncStatus = "error";
       updateSyncTopbar();
@@ -5331,7 +5430,7 @@
   }
 
   function scheduleCloudPush() {
-    if (!CLOUD || !state.cloudAccount) return;
+    if (!AUTH || !state.authSession) return;
     state.syncDirty = true;
     state.syncStatus = "syncing";
     updateSyncTopbar();
@@ -5341,29 +5440,118 @@
     }, 800);
   }
 
-  async function pullFromCloudOnBoot() {
-    if (!CLOUD || !state.cloudAccount) return;
-    state.syncStatus = "syncing";
+  function completeAuthenticatedBoot(session, cloudData) {
+    state.authSession = session;
+    state.syncStatus = "online";
+    state.syncDirty = false;
+    applyCloudData(cloudData || {}, "replace");
     updateSyncTopbar();
+    updateTopBadges();
+    hideAuthGate();
+    render();
+  }
+
+  async function performLogout() {
+    const token = state.authSession && state.authSession.token;
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+    if (state.syncDirty && token && AUTH) {
+      try {
+        await AUTH.saveData(token, buildSyncPayload(), false);
+      } catch {
+        // Best-effort save before logout
+      }
+    }
+    if (AUTH) await AUTH.logout(token);
+    state.authSession = null;
+    state.syncStatus = "idle";
+    state.syncDirty = false;
+    clearLocalStudyState();
+    updateSyncTopbar();
+    updateTopBadges();
+    showAuthGate("", false);
+    if (authPasswordInput) authPasswordInput.value = "";
+    showToast("Đã đăng xuất an toàn.");
+  }
+
+  async function bootAuth() {
+    if (!AUTH) {
+      showAuthGate("Không tải được mô-đun xác thực. Vui lòng tải lại trang.", false);
+      return;
+    }
+    const saved = AUTH.loadSession();
+    if (!saved || !saved.token) {
+      showAuthGate("", false);
+      return;
+    }
+    showAuthGate("", true);
     try {
-      const res = await CLOUD.loadData(state.cloudAccount);
-      if (res && res.ok) {
-        const hadData = applyCloudData(res.data, state.syncDirty ? "merge" : "replace");
-        state.syncStatus = "online";
-        updateSyncTopbar();
-        if (state.syncDirty) {
-          await pushToCloudNow(false);
-        } else if (hadData) {
-          render();
-        }
+      const res = await AUTH.me(saved.token);
+      if (res && res.ok && res.session) {
+        completeAuthenticatedBoot(res.session, res.data);
       } else {
-        state.syncStatus = "error";
-        updateSyncTopbar();
+        AUTH.saveSession(null);
+        clearLocalStudyState();
+        showAuthGate((res && res.error) || "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", false);
       }
     } catch {
-      state.syncStatus = "error";
-      updateSyncTopbar();
+      // Network hiccup: show login gate with retry message
+      showAuthGate("Không thể kết nối máy chủ xác thực. Kiểm tra mạng và đăng nhập lại.", false);
     }
+  }
+
+  if (authTogglePassBtn && authPasswordInput) {
+    authTogglePassBtn.addEventListener("click", () => {
+      const isPwd = authPasswordInput.type === "password";
+      authPasswordInput.type = isPwd ? "text" : "password";
+      authTogglePassBtn.textContent = isPwd ? "🙈" : "👁️";
+    });
+  }
+
+  if (authLoginForm) {
+    authLoginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!AUTH) return;
+      const u = (authUsernameInput ? authUsernameInput.value : "").trim();
+      const p = authPasswordInput ? authPasswordInput.value : "";
+      if (!u || !p) {
+        setAuthGateError("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.");
+        return;
+      }
+      setAuthGateError("");
+      if (authSubmitBtn) {
+        authSubmitBtn.disabled = true;
+        authSubmitBtn.textContent = "⏳ Đang xác thực...";
+      }
+      try {
+        const res = await AUTH.login(u, p);
+        if (!res || !res.ok) {
+          setAuthGateError((res && res.error) || "Tên đăng nhập hoặc mật khẩu không đúng.");
+          if (authSubmitBtn) {
+            authSubmitBtn.disabled = false;
+            authSubmitBtn.textContent = "🔐 Đăng nhập vào học ngay";
+          }
+          return;
+        }
+        if (authPasswordInput) authPasswordInput.value = "";
+        if (authSubmitBtn) {
+          authSubmitBtn.disabled = false;
+          authSubmitBtn.textContent = "🔐 Đăng nhập vào học ngay";
+        }
+        completeAuthenticatedBoot(res.session, res.data);
+        showToast(
+          res.session.user.role === "admin"
+            ? `Xin chào Quản trị viên ${res.session.user.display_name}!`
+            : `Xin chào ${res.session.user.display_name}! Đã đồng bộ dữ liệu học tập.`
+        );
+      } catch (err) {
+        setAuthGateError(`Lỗi kết nối máy chủ: ${err && err.message ? err.message : "Vui lòng thử lại."}`);
+        if (authSubmitBtn) {
+          authSubmitBtn.disabled = false;
+          authSubmitBtn.textContent = "🔐 Đăng nhập vào học ngay";
+        }
+      }
+    });
   }
 
   function exportBackupJson() {
@@ -5392,12 +5580,10 @@
           showToast("File JSON không đúng định dạng sao lưu của Web Trắc Nghiệm.");
           return;
         }
-        if (state.cloudAccount) {
-          await pushToCloudNow(false);
-        }
+        await pushToCloudNow(false);
         render();
         renderSyncModalBody();
-        showToast("Khôi phục dữ liệu từ file sao lưu thành công!");
+        showToast("Khôi phục dữ liệu từ file sao lưu & đồng bộ đám mây thành công!");
       } catch {
         showToast("Không thể đọc file JSON sao lưu.");
       }
@@ -5410,21 +5596,80 @@
   }
 
   function openSyncModal() {
-    if (!syncModal || !syncModalBody) return;
+    if (!state.authSession || !syncModal || !syncModalBody) return;
     renderSyncModalBody();
     syncModal.classList.remove("hidden");
   }
 
-  function renderSyncModalBody(errorMsg) {
-    if (!syncModalBody) return;
-    const acc = state.cloudAccount;
+  function renderSyncModalBody(pwdFeedback) {
+    if (!syncModalBody || !state.authSession || !state.authSession.user) return;
+    const sess = state.authSession;
+    const u = sess.user;
+    const isAdmin = u.role === "admin";
     const totalLessons = getAllLessonsAllModules().length;
     const doneCount = getAllLessonsAllModules().filter((l) => state.completed.has(l.id)).length;
     const wrongCount = getWrongCountAll();
     const histCount = state.mixHistory.length;
+    const lastSyncText = sess.lastSyncAt ? formatDateTime(new Date(sess.lastSyncAt).getTime()) : "Vừa xong";
+    const statusLabel =
+      state.syncStatus === "syncing"
+        ? "⏳ Đang đồng bộ..."
+        : state.syncStatus === "error"
+          ? "⚠️ Chờ kết nối lại"
+          : "✓ Đã đồng bộ tự động";
 
-    const backupHtml = `
+    const fbHtml = pwdFeedback
+      ? pwdFeedback.ok
+        ? `<div class="admin-created-banner"><strong>✓ ${escapeHtml(pwdFeedback.msg)}</strong></div>`
+        : `<div class="sync-error-box">⚠️ ${escapeHtml(pwdFeedback.msg)}</div>`
+      : "";
+
+    syncModalBody.innerHTML = `
+      <div class="sync-account-card">
+        <div>
+          <div class="sync-account-name">${isAdmin ? "👑" : "🎓"} ${escapeHtml(u.display_name)}</div>
+          <div class="sync-account-meta">
+            Tài khoản: <code>@${escapeHtml(u.username)}</code> • ${statusLabel} (${escapeHtml(lastSyncText)})
+          </div>
+        </div>
+        <span class="admin-role-pill ${isAdmin ? "is-admin" : "is-student"}">${isAdmin ? "👑 Quản trị viên" : "🎓 Học viên"}</span>
+      </div>
+
+      <div class="sync-stats-row">
+        <div class="sync-stat-box">
+          <strong>${doneCount}/${totalLessons}</strong>
+          <span>Bài đã học</span>
+        </div>
+        <div class="sync-stat-box">
+          <strong>${wrongCount}</strong>
+          <span>Câu sai đang nhớ</span>
+        </div>
+        <div class="sync-stat-box">
+          <strong>${histCount}</strong>
+          <span>Lịch sử trộn đề</span>
+        </div>
+      </div>
+
+      <div class="sync-actions-row">
+        <button type="button" class="action-btn is-primary" id="sync-now-btn">🔄 Đồng bộ ngay</button>
+        ${isAdmin ? `<button type="button" class="action-btn" id="sync-open-admin-btn" style="color:#5b21b6; border-color:#c4b5fd;">👑 Mở trang Quản trị</button>` : ""}
+        <button type="button" class="action-btn" id="sync-logout-btn" style="color:#b91c1c;">🚪 Đăng xuất</button>
+      </div>
+
       <hr class="sync-divider" />
+
+      <div class="sync-backup-box">
+        <div class="sync-backup-title">🔑 Đổi mật khẩu của bạn</div>
+        ${fbHtml}
+        <form class="sync-form" id="change-own-pwd-form">
+          <input type="password" id="own-old-pwd" class="sync-input" placeholder="Mật khẩu hiện tại" autocomplete="current-password" required />
+          <input type="password" id="own-new-pwd" class="sync-input" placeholder="Mật khẩu mới (tối thiểu 6 ký tự)" minlength="6" maxlength="72" autocomplete="new-password" required />
+          <button type="submit" class="action-btn is-primary" id="own-pwd-submit" style="align-self:flex-start;">💾 Lưu mật khẩu mới</button>
+        </form>
+      </div>
+
+      <hr class="sync-divider" />
+
       <div class="sync-backup-box">
         <div class="sync-backup-title">💾 Sao lưu thủ công (File .json)</div>
         <div class="sync-actions-row">
@@ -5435,169 +5680,65 @@
       </div>
     `;
 
-    if (!acc) {
-      syncModalBody.innerHTML = `
-        <div class="sync-intro-note">
-          Nhập <strong>Tên của bạn</strong> + <strong>mã PIN 4 chữ số</strong> để lưu toàn bộ tiến độ học, câu sai và lịch sử trộn đề lên đám mây <strong>Supabase</strong>. Nếu tên chưa tồn tại, hệ thống sẽ tự tạo tài khoản mới; mở trên điện thoại hoặc máy tính khác nhập đúng Tên &amp; PIN là đồng bộ ngay!
-        </div>
-
-        ${errorMsg ? `<div class="sync-error-box">⚠️ ${escapeHtml(errorMsg)}</div>` : ""}
-
-        <form class="sync-form" id="sync-auth-form">
-          <div class="sync-field">
-            <label for="sync-name-input">Tên của bạn (2–40 ký tự)</label>
-            <input
-              type="text"
-              id="sync-name-input"
-              class="sync-input"
-              placeholder="Ví dụ: Minh Y2"
-              maxlength="40"
-              autocomplete="username"
-              required
-            />
-          </div>
-          <div class="sync-field">
-            <label for="sync-pin-input">Mã PIN 4 chữ số</label>
-            <input
-              type="password"
-              id="sync-pin-input"
-              class="sync-input is-pin"
-              placeholder="••••"
-              inputmode="numeric"
-              pattern="[0-9]{4}"
-              maxlength="4"
-              autocomplete="current-password"
-              required
-            />
-          </div>
-          <button type="submit" class="sync-submit-btn" id="sync-submit-btn">
-            ☁️ Đăng nhập / Tạo tài khoản &amp; Đồng bộ
-          </button>
-        </form>
-        ${backupHtml}
-      `;
-
-      const form = document.getElementById("sync-auth-form");
-      const nameInput = document.getElementById("sync-name-input");
-      const pinInput = document.getElementById("sync-pin-input");
-      const submitBtn = document.getElementById("sync-submit-btn");
-
-      if (pinInput) {
-        pinInput.addEventListener("input", () => {
-          pinInput.value = pinInput.value.replace(/\D/g, "").slice(0, 4);
-        });
-      }
-
-      if (form) {
-        form.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          if (!CLOUD) {
-            renderSyncModalBody("Không tìm thấy mô-đun kết nối đám mây.");
+    const syncNowBtn = document.getElementById("sync-now-btn");
+    if (syncNowBtn) {
+      syncNowBtn.addEventListener("click", async () => {
+        syncNowBtn.disabled = true;
+        syncNowBtn.textContent = "⏳ Đang đồng bộ...";
+        try {
+          const pulled = await AUTH.me(state.authSession.token);
+          if (pulled && pulled.ok) {
+            applyCloudData(pulled.data, "merge");
+          } else if (pulled && pulled.error) {
+            handleSessionRevoked(pulled.error);
             return;
           }
-          const nameVal = nameInput.value.trim();
-          const pinVal = pinInput.value.trim();
-          submitBtn.disabled = true;
-          submitBtn.textContent = "⏳ Đang kết nối Supabase...";
-          try {
-            const res = await CLOUD.auth(nameVal, pinVal);
-            if (!res.ok) {
-              renderSyncModalBody(res.error || "Đăng nhập thất bại.");
-              return;
-            }
-            state.cloudAccount = res.account;
-            state.syncStatus = "online";
-            // Merge cloud data with any local progress, then push unified state up!
-            applyCloudData(res.cloudData, "merge");
-            await pushToCloudNow(false);
-            render();
-            renderSyncModalBody();
-            showToast(
-              res.isNew
-                ? `Đã tạo tài khoản “${res.account.displayName}” và lưu dữ liệu lên đám mây!`
-                : `Chào mừng trở lại, ${res.account.displayName}! Đã đồng bộ dữ liệu thành công.`
-            );
-          } catch (err) {
-            renderSyncModalBody(`Lỗi kết nối: ${err && err.message ? err.message : "Vui lòng thử lại."}`);
-          }
-        });
-      }
-    } else {
-      const lastSyncText = acc.lastSyncAt ? formatDateTime(new Date(acc.lastSyncAt).getTime()) : "Vừa xong";
-      const statusLabel =
-        state.syncStatus === "syncing"
-          ? "⏳ Đang đồng bộ..."
-          : state.syncStatus === "error"
-            ? "⚠️ Chờ kết nối lại"
-            : "✓ Đã đồng bộ tự động";
-
-      syncModalBody.innerHTML = `
-        <div class="sync-account-card">
-          <div>
-            <div class="sync-account-name">☁️ ${escapeHtml(acc.displayName)}</div>
-            <div class="sync-account-meta">
-              ID: <code>@${escapeHtml(acc.userKey)}</code> • ${statusLabel} (${escapeHtml(lastSyncText)})
-            </div>
-          </div>
-          <span class="done-badge">Đang bật Cloud</span>
-        </div>
-
-        <div class="sync-stats-row">
-          <div class="sync-stat-box">
-            <strong>${doneCount}/${totalLessons}</strong>
-            <span>Bài đã học</span>
-          </div>
-          <div class="sync-stat-box">
-            <strong>${wrongCount}</strong>
-            <span>Câu sai đang nhớ</span>
-          </div>
-          <div class="sync-stat-box">
-            <strong>${histCount}</strong>
-            <span>Lịch sử trộn đề</span>
-          </div>
-        </div>
-
-        <div class="sync-actions-row">
-          <button type="button" class="action-btn is-primary" id="sync-now-btn">🔄 Đồng bộ ngay</button>
-          <button type="button" class="action-btn" id="sync-logout-btn" style="color:#b91c1c;">🚪 Đăng xuất tài khoản</button>
-        </div>
-        ${backupHtml}
-      `;
-
-      const syncNowBtn = document.getElementById("sync-now-btn");
-      if (syncNowBtn) {
-        syncNowBtn.addEventListener("click", async () => {
-          syncNowBtn.disabled = true;
-          syncNowBtn.textContent = "⏳ Đang đồng bộ...";
-          try {
-            const pulled = await CLOUD.loadData(state.cloudAccount);
-            if (pulled && pulled.ok) {
-              applyCloudData(pulled.data, "merge");
-            }
-            const ok = await pushToCloudNow(false);
-            render();
-            renderSyncModalBody();
-            showToast(ok ? "Đã đồng bộ dữ liệu 2 chiều với Supabase thành công!" : "Không thể kết nối máy chủ đồng bộ.");
-          } catch {
-            renderSyncModalBody();
-            showToast("Không thể kết nối máy chủ đồng bộ lúc này.");
-          }
-        });
-      }
-
-      const logoutBtn = document.getElementById("sync-logout-btn");
-      if (logoutBtn) {
-        logoutBtn.addEventListener("click", () => {
-          clearTimeout(cloudPushTimer);
-          CLOUD.saveAccount(null);
-          state.cloudAccount = null;
-          state.syncStatus = "idle";
-          state.syncDirty = false;
-          updateSyncTopbar();
+          const ok = await pushToCloudNow(false);
+          render();
           renderSyncModalBody();
-          showToast("Đã đăng xuất khỏi tài khoản đám mây (dữ liệu trên máy vẫn được giữ nguyên).");
-        });
-      }
+          showToast(ok ? "Đã đồng bộ dữ liệu 2 chiều với Supabase thành công!" : "Không thể kết nối máy chủ đồng bộ.");
+        } catch {
+          renderSyncModalBody();
+          showToast("Không thể kết nối máy chủ đồng bộ lúc này.");
+        }
+      });
+    }
+
+    const openAdmFromSync = document.getElementById("sync-open-admin-btn");
+    if (openAdmFromSync) {
+      openAdmFromSync.addEventListener("click", () => {
+        closeSyncModal();
+        openAdminModal();
+      });
+    }
+
+    const logoutBtn = document.getElementById("sync-logout-btn");
+    if (logoutBtn) {
+      logoutBtn.addEventListener("click", () => {
+        performLogout();
+      });
+    }
+
+    const pwdForm = document.getElementById("change-own-pwd-form");
+    if (pwdForm) {
+      pwdForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const oldP = document.getElementById("own-old-pwd").value;
+        const newP = document.getElementById("own-new-pwd").value;
+        const btn = document.getElementById("own-pwd-submit");
+        btn.disabled = true;
+        btn.textContent = "⏳ Đang cập nhật...";
+        try {
+          const res = await AUTH.changeOwnPassword(state.authSession.token, oldP, newP);
+          if (res && res.ok) {
+            renderSyncModalBody({ ok: true, msg: "Đổi mật khẩu thành công! Các phiên trên thiết bị khác đã được đăng xuất." });
+          } else {
+            renderSyncModalBody({ ok: false, msg: (res && res.error) || "Không thể đổi mật khẩu." });
+          }
+        } catch (err) {
+          renderSyncModalBody({ ok: false, msg: err && err.message ? err.message : "Lỗi kết nối." });
+        }
+      });
     }
 
     const expBtn = document.getElementById("sync-export-json-btn");
@@ -5613,22 +5754,415 @@
   }
 
   // --------------------------------------------------------------------------
+  // Admin-Only User Management Modal (#admin-modal)
+  // --------------------------------------------------------------------------
+  function generateStrongPassword() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+    let out = "";
+    const arr = new Uint32Array(10);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(arr);
+      for (let i = 0; i < 10; i++) out += chars[arr[i] % chars.length];
+    } else {
+      for (let i = 0; i < 10; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return out;
+  }
+
+  function closeAdminModal() {
+    if (adminModal) adminModal.classList.add("hidden");
+  }
+
+  async function openAdminModal() {
+    if (!state.authSession || !state.authSession.user || state.authSession.user.role !== "admin") {
+      showToast("Chỉ Quản trị viên (Admin) mới có quyền mở trang Quản trị.");
+      return;
+    }
+    if (!adminModal || !adminModalBody) return;
+    state.adminState.resetTargetId = null;
+    state.adminState.confirmDeleteId = null;
+    adminModal.classList.remove("hidden");
+    await refreshAdminUsers();
+  }
+
+  async function refreshAdminUsers(errorMsg) {
+    if (!state.authSession || state.authSession.user.role !== "admin") return;
+    state.adminState.loading = true;
+    renderAdminModalBody(errorMsg);
+    try {
+      const res = await AUTH.adminListUsers(state.authSession.token);
+      state.adminState.loading = false;
+      if (res && res.ok) {
+        state.adminState.users = Array.isArray(res.users) ? res.users : [];
+        renderAdminModalBody(errorMsg);
+      } else {
+        renderAdminModalBody((res && res.error) || "Không tải được danh sách tài khoản.");
+      }
+    } catch (err) {
+      state.adminState.loading = false;
+      renderAdminModalBody(err && err.message ? err.message : "Lỗi kết nối máy chủ.");
+    }
+  }
+
+  function renderAdminModalBody(errorMsg) {
+    if (!adminModalBody || !state.authSession) return;
+    const adm = state.adminState;
+    const selfId = state.authSession.user.id;
+    const totalUsers = adm.users.length;
+    const activeCount = adm.users.filter((u) => u.is_active).length;
+    const lockedCount = totalUsers - activeCount;
+    const q = (adm.query || "").trim().toLowerCase();
+
+    const filtered = adm.users.filter((u) => {
+      if (!q) return true;
+      return (
+        String(u.username || "").toLowerCase().includes(q) ||
+        String(u.display_name || "").toLowerCase().includes(q) ||
+        String(u.note || "").toLowerCase().includes(q)
+      );
+    });
+
+    const siteUrl = window.location.origin + window.location.pathname;
+    const createdBannerHtml = adm.lastCreatedCred
+      ? `
+        <div class="admin-created-banner">
+          <strong>✓ ${escapeHtml(adm.lastCreatedCred.actionLabel)}</strong>
+          <div class="admin-cred-box">
+            <div>🌐 Link web: <code>${escapeHtml(siteUrl)}</code></div>
+            <div>👤 Tên đăng nhập: <strong>${escapeHtml(adm.lastCreatedCred.username)}</strong> (${escapeHtml(adm.lastCreatedCred.displayName)})</div>
+            <div>🔑 Mật khẩu: <strong>${escapeHtml(adm.lastCreatedCred.password)}</strong></div>
+          </div>
+          <div class="sync-actions-row">
+            <button type="button" class="action-btn is-primary" id="admin-copy-cred-btn">📋 Copy thông tin gửi Zalo</button>
+            <button type="button" class="action-btn" id="admin-dismiss-cred-btn">Ẩn thông báo</button>
+          </div>
+        </div>
+      `
+      : "";
+
+    const usersListHtml = adm.loading
+      ? `<div class="empty-state" style="padding:20px;">⏳ Đang tải danh sách tài khoản...</div>`
+      : !filtered.length
+        ? `<div class="empty-state" style="padding:20px;">Không có tài khoản nào khớp bộ lọc.</div>`
+        : filtered
+            .map((u) => {
+              const isSelf = u.id === selfId;
+              const isAdminRow = u.role === "admin";
+              const lastLogin = u.last_login_at
+                ? formatDateTime(new Date(u.last_login_at).getTime())
+                : "Chưa đăng nhập";
+              const isResetOpen = adm.resetTargetId === u.id;
+              const isDelConfirm = adm.confirmDeleteId === u.id;
+
+              return `
+                <div class="admin-user-row ${u.is_active ? "" : "is-locked"}">
+                  <div class="admin-user-top">
+                    <div>
+                      <div class="admin-user-name">
+                        <span>${escapeHtml(u.display_name)}</span>
+                        <code style="font-size:12px; color:#475569;">@${escapeHtml(u.username)}</code>
+                        <span class="admin-role-pill ${isAdminRow ? "is-admin" : "is-student"}">${isAdminRow ? "👑 Admin" : "🎓 Học viên"}</span>
+                        ${!u.is_active ? `<span class="admin-role-pill is-locked">🔒 Đã khóa</span>` : ""}
+                        ${isSelf ? `<span class="done-badge">Bạn</span>` : ""}
+                      </div>
+                      <div class="admin-user-meta">
+                        📘 ${u.completed_count || 0}/32 bài • 🔁 ${u.wrong_count || 0} câu sai • 📊 ${u.history_count || 0} đề thi • 🕒 ${escapeHtml(lastLogin)}
+                        ${u.note ? ` • 📝 ${escapeHtml(u.note)}` : ""}
+                      </div>
+                    </div>
+                    <div class="admin-user-actions">
+                      ${
+                        !isSelf
+                          ? `
+                            <button type="button" class="action-btn" data-adm-reset="${u.id}" style="padding:6px 10px; font-size:12.5px;">🔑 Đặt lại MK</button>
+                            <button type="button" class="action-btn" data-adm-toggle="${u.id}" data-adm-next="${u.is_active ? "0" : "1"}" style="padding:6px 10px; font-size:12.5px;">
+                              ${u.is_active ? "🔒 Khóa" : "🔓 Mở khóa"}
+                            </button>
+                            ${
+                              isDelConfirm
+                                ? `<button type="button" class="action-btn" data-adm-del-confirm="${u.id}" style="padding:6px 10px; font-size:12.5px; background:#dc2626; color:#ffffff; border-color:#dc2626;">✓ Xác nhận xóa</button>
+                                   <button type="button" class="action-btn" data-adm-del-cancel="1" style="padding:6px 10px; font-size:12.5px;">Hủy</button>`
+                                : `<button type="button" class="action-btn" data-adm-del="${u.id}" style="padding:6px 10px; font-size:12.5px; color:#b91c1c;">🗑️ Xóa</button>`
+                            }
+                          `
+                          : `<span style="font-size:12px; color:var(--text-muted); font-weight:700;">Tài khoản hiện tại</span>`
+                      }
+                    </div>
+                  </div>
+                  ${
+                    isResetOpen
+                      ? `
+                        <form class="admin-inline-reset" data-adm-reset-form="${u.id}" data-adm-uname="${escapeHtml(u.username)}" data-adm-dname="${escapeHtml(u.display_name)}">
+                          <input type="text" class="sync-input" name="newpwd" placeholder="Mật khẩu mới (≥ 6 ký tự)" minlength="6" maxlength="72" required />
+                          <button type="button" class="action-btn" data-adm-gen-inline="1" style="padding:7px 10px; font-size:12.5px;">🎲 Tạo ngẫu nhiên</button>
+                          <button type="submit" class="action-btn is-primary" style="padding:7px 12px; font-size:12.5px;">💾 Lưu MK mới</button>
+                          <button type="button" class="action-btn" data-adm-reset-cancel="1" style="padding:7px 10px; font-size:12.5px;">Hủy</button>
+                        </form>
+                      `
+                      : ""
+                  }
+                </div>
+              `;
+            })
+            .join("");
+
+    adminModalBody.innerHTML = `
+      ${errorMsg ? `<div class="sync-error-box">⚠️ ${escapeHtml(errorMsg)}</div>` : ""}
+      ${createdBannerHtml}
+
+      <section class="admin-section">
+        <div class="admin-section-head">
+          <h3>➕ Tạo tài khoản mới cho người học</h3>
+          <span style="font-size:12px; color:var(--text-muted); font-weight:600;">Chỉ Admin mới tạo được tài khoản</span>
+        </div>
+        <form id="admin-create-form" class="sync-form">
+          <div class="admin-create-grid">
+            <div class="sync-field">
+              <label for="adm-new-username">Tên đăng nhập (không dấu, 3–32 ký tự)</label>
+              <input type="text" id="adm-new-username" class="sync-input" placeholder="vd: minh.y2" pattern="[a-zA-Z0-9._-]{3,32}" required />
+            </div>
+            <div class="sync-field">
+              <label for="adm-new-display">Họ tên hiển thị</label>
+              <input type="text" id="adm-new-display" class="sync-input" placeholder="vd: Nguyễn Văn Minh" maxlength="50" required />
+            </div>
+            <div class="sync-field">
+              <label for="adm-new-password">Mật khẩu (≥ 6 ký tự)</label>
+              <div class="admin-pass-row">
+                <input type="text" id="adm-new-password" class="sync-input" placeholder="Nhập hoặc bấm Tạo..." minlength="6" maxlength="72" required />
+                <button type="button" class="action-btn" id="adm-gen-pwd-btn" title="Tạo mật khẩu ngẫu nhiên">🎲 Tạo</button>
+              </div>
+            </div>
+            <div class="sync-field">
+              <label for="adm-new-role">Vai trò &amp; ghi chú</label>
+              <div class="admin-pass-row">
+                <select id="adm-new-role" class="sync-input" style="max-width:155px;">
+                  <option value="student">🎓 Học viên</option>
+                  <option value="admin">👑 Admin</option>
+                </select>
+                <input type="text" id="adm-new-note" class="sync-input" placeholder="Ghi chú (vd: Lớp Y2A)" maxlength="120" />
+              </div>
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="sync-submit-btn" id="adm-create-submit-btn" style="max-width:280px;">
+              ➕ Tạo tài khoản ngay
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="admin-section">
+        <div class="admin-section-head">
+          <h3>👥 Danh sách tài khoản (${totalUsers} tài khoản • ${activeCount} hoạt động${lockedCount > 0 ? ` • ${lockedCount} đã khóa` : ""})</h3>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input type="text" id="adm-search-users" class="sync-input" style="max-width:220px; padding:7px 12px; font-size:13px;" placeholder="Tìm tên, username..." value="${escapeHtml(adm.query || "")}" />
+            <button type="button" class="action-btn" id="adm-refresh-btn" style="padding:7px 12px; font-size:13px;">🔄 Tải lại</button>
+          </div>
+        </div>
+        <div class="admin-user-list">${usersListHtml}</div>
+      </section>
+    `;
+
+    // Bind copy credentials button
+    const copyCredBtn = document.getElementById("admin-copy-cred-btn");
+    if (copyCredBtn && adm.lastCreatedCred) {
+      copyCredBtn.addEventListener("click", async () => {
+        const c = adm.lastCreatedCred;
+        const text = `Thông tin đăng nhập Web Trắc Nghiệm:\n- Link web: ${siteUrl}\n- Tên đăng nhập: ${c.username}\n- Mật khẩu: ${c.password}`;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast("Đã copy thông tin tài khoản! Bạn có thể dán gửi qua Zalo ngay.");
+        } catch {
+          showToast("Hãy bôi đen và copy thông tin trong khung màu xanh.");
+        }
+      });
+    }
+    const dismissCredBtn = document.getElementById("admin-dismiss-cred-btn");
+    if (dismissCredBtn) {
+      dismissCredBtn.addEventListener("click", () => {
+        adm.lastCreatedCred = null;
+        renderAdminModalBody();
+      });
+    }
+
+    // Bind generate password button
+    const genBtn = document.getElementById("adm-gen-pwd-btn");
+    const pwdInput = document.getElementById("adm-new-password");
+    if (genBtn && pwdInput) {
+      genBtn.addEventListener("click", () => {
+        pwdInput.value = generateStrongPassword();
+      });
+    }
+
+    // Bind create user form
+    const createForm = document.getElementById("admin-create-form");
+    if (createForm) {
+      createForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const uVal = document.getElementById("adm-new-username").value.trim().toLowerCase();
+        const dVal = document.getElementById("adm-new-display").value.trim();
+        const pVal = document.getElementById("adm-new-password").value;
+        const rVal = document.getElementById("adm-new-role").value;
+        const nVal = document.getElementById("adm-new-note").value.trim();
+        const subBtn = document.getElementById("adm-create-submit-btn");
+        subBtn.disabled = true;
+        subBtn.textContent = "⏳ Đang tạo tài khoản...";
+        try {
+          const res = await AUTH.adminCreateUser(state.authSession.token, uVal, dVal, pVal, rVal, nVal);
+          if (res && res.ok) {
+            adm.lastCreatedCred = {
+              username: uVal,
+              displayName: dVal,
+              password: pVal,
+              role: rVal,
+              actionLabel: `Đã tạo tài khoản “${dVal}” (@${uVal}) thành công!`
+            };
+            showToast(`Đã tạo tài khoản @${uVal} thành công!`);
+            await refreshAdminUsers();
+          } else {
+            renderAdminModalBody((res && res.error) || "Không thể tạo tài khoản.");
+          }
+        } catch (err) {
+          renderAdminModalBody(err && err.message ? err.message : "Lỗi kết nối.");
+        }
+      });
+    }
+
+    // Bind search & refresh
+    const searchU = document.getElementById("adm-search-users");
+    if (searchU) {
+      searchU.addEventListener("input", (e) => {
+        adm.query = e.target.value;
+        const pos = searchU.selectionStart;
+        renderAdminModalBody();
+        const ref = document.getElementById("adm-search-users");
+        if (ref) {
+          ref.focus();
+          ref.setSelectionRange(pos, pos);
+        }
+      });
+    }
+    const refBtn = document.getElementById("adm-refresh-btn");
+    if (refBtn) refBtn.addEventListener("click", () => refreshAdminUsers());
+
+    // Bind row actions
+    adminModalBody.querySelectorAll("[data-adm-reset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-adm-reset");
+        adm.resetTargetId = adm.resetTargetId === id ? null : id;
+        adm.confirmDeleteId = null;
+        renderAdminModalBody();
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-reset-cancel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        adm.resetTargetId = null;
+        renderAdminModalBody();
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-gen-inline]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const form = btn.closest("form");
+        const inp = form && form.querySelector('input[name="newpwd"]');
+        if (inp) inp.value = generateStrongPassword();
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-reset-form]").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const tid = form.getAttribute("data-adm-reset-form");
+        const uname = form.getAttribute("data-adm-uname");
+        const dname = form.getAttribute("data-adm-dname");
+        const newPwd = form.querySelector('input[name="newpwd"]').value;
+        const res = await AUTH.adminResetPassword(state.authSession.token, tid, newPwd);
+        if (res && res.ok) {
+          adm.resetTargetId = null;
+          adm.lastCreatedCred = {
+            username: uname,
+            displayName: dname,
+            password: newPwd,
+            actionLabel: `Đã đặt lại mật khẩu mới cho @${uname} (các phiên cũ đã bị đăng xuất)!`
+          };
+          showToast(`Đã đổi mật khẩu cho @${uname}!`);
+          await refreshAdminUsers();
+        } else {
+          renderAdminModalBody((res && res.error) || "Không thể đặt lại mật khẩu.");
+        }
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-toggle]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tid = btn.getAttribute("data-adm-toggle");
+        const nextActive = btn.getAttribute("data-adm-next") === "1";
+        btn.disabled = true;
+        const res = await AUTH.adminToggleActive(state.authSession.token, tid, nextActive);
+        if (res && res.ok) {
+          showToast(nextActive ? "Đã mở khóa tài khoản." : "Đã khóa tài khoản & thu hồi toàn bộ phiên đăng nhập.");
+          await refreshAdminUsers();
+        } else {
+          renderAdminModalBody((res && res.error) || "Không thể cập nhật trạng thái tài khoản.");
+        }
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        adm.confirmDeleteId = btn.getAttribute("data-adm-del");
+        adm.resetTargetId = null;
+        renderAdminModalBody();
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-del-cancel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        adm.confirmDeleteId = null;
+        renderAdminModalBody();
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-del-confirm]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tid = btn.getAttribute("data-adm-del-confirm");
+        btn.disabled = true;
+        const res = await AUTH.adminDeleteUser(state.authSession.token, tid);
+        if (res && res.ok) {
+          adm.confirmDeleteId = null;
+          showToast("Đã xóa tài khoản vĩnh viễn.");
+          await refreshAdminUsers();
+        } else {
+          renderAdminModalBody((res && res.error) || "Không thể xóa tài khoản.");
+        }
+      });
+    });
+  }
+
+  // --------------------------------------------------------------------------
   // Event Listeners & Boot
   // --------------------------------------------------------------------------
-  document.getElementById("open-search-btn").addEventListener("click", openSearchModal);
+  document.getElementById("open-search-btn").addEventListener("click", () => {
+    if (state.authSession) openSearchModal();
+  });
   document.getElementById("close-search-btn").addEventListener("click", closeSearchModal);
   searchInput.addEventListener("input", (e) => renderSearchResults(e.target.value));
   searchModal.addEventListener("click", (e) => {
     if (e.target === searchModal) closeSearchModal();
   });
 
-  document.getElementById("open-progress-btn").addEventListener("click", openProgressModal);
+  document.getElementById("open-progress-btn").addEventListener("click", () => {
+    if (state.authSession) openProgressModal();
+  });
   document.getElementById("close-progress-btn").addEventListener("click", () => progressModal.classList.add("hidden"));
   progressModal.addEventListener("click", (e) => {
     if (e.target === progressModal) progressModal.classList.add("hidden");
   });
 
-  document.getElementById("open-info-btn").addEventListener("click", () => infoModal.classList.remove("hidden"));
+  document.getElementById("open-info-btn").addEventListener("click", () => {
+    if (state.authSession) infoModal.classList.remove("hidden");
+  });
   document.getElementById("close-info-btn").addEventListener("click", () => infoModal.classList.add("hidden"));
   infoModal.addEventListener("click", (e) => {
     if (e.target === infoModal) infoModal.classList.add("hidden");
@@ -5660,18 +6194,29 @@
     });
   }
 
+  const openAdminBtn = document.getElementById("open-admin-btn");
+  if (openAdminBtn) openAdminBtn.addEventListener("click", openAdminModal);
+  const closeAdminBtn = document.getElementById("close-admin-btn");
+  if (closeAdminBtn) closeAdminBtn.addEventListener("click", closeAdminModal);
+  if (adminModal) {
+    adminModal.addEventListener("click", (e) => {
+      if (e.target === adminModal) closeAdminModal();
+    });
+  }
+
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && state.syncDirty && state.cloudAccount) {
+    if (document.visibilityState === "hidden" && state.syncDirty && state.authSession) {
       pushToCloudNow(true);
     }
   });
   window.addEventListener("pagehide", () => {
-    if (state.syncDirty && state.cloudAccount) {
+    if (state.syncDirty && state.authSession) {
       pushToCloudNow(true);
     }
   });
 
   document.addEventListener("keydown", (e) => {
+    if (!state.authSession) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       openSearchModal();
@@ -5682,6 +6227,7 @@
       closeQuizResultModal();
       closeMixConfirmModal();
       closeSyncModal();
+      closeAdminModal();
     }
   });
 
@@ -5689,6 +6235,5 @@
 
   updateTopBadges();
   updateSyncTopbar();
-  render();
-  pullFromCloudOnBoot();
+  bootAuth();
 })();

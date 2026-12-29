@@ -410,6 +410,347 @@ button {
   color: #065f46;
 }
 
+/* ==========================================================================
+   Mandatory Login Gate & Admin User Management Panel
+   ========================================================================== */
+body.is-auth-locked .topbar,
+body.is-auth-locked .app-root {
+  display: none !important;
+}
+
+.auth-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  overflow-y: auto;
+  background: radial-gradient(circle at 18% 15%, rgba(91, 66, 243, 0.14), transparent 44%),
+    radial-gradient(circle at 84% 82%, rgba(15, 139, 141, 0.14), transparent 46%),
+    linear-gradient(145deg, #f8fafc 0%, #eef2ff 55%, #f0fdfa 100%);
+}
+
+.auth-gate.hidden {
+  display: none !important;
+}
+
+.auth-gate-card {
+  width: 100%;
+  max-width: 440px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 24px;
+  padding: 28px 28px 26px;
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.14);
+  animation: fadeSlideUp 0.25s ease both;
+}
+
+.auth-gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.auth-gate-logo {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
+.auth-gate-brand h1 {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.4px;
+}
+
+.auth-gate-sub {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.auth-gate-notice {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #334155;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 11px 14px;
+}
+
+.auth-pass-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.auth-pass-wrap .sync-input {
+  padding-right: 46px;
+}
+
+.auth-eye-btn {
+  position: absolute;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: var(--text-muted);
+}
+
+.auth-eye-btn:hover {
+  background: #f1f5f9;
+}
+
+.auth-gate-foot {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+.auth-gate-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 36px 12px;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.auth-gate-loading.hidden,
+.sync-form.hidden,
+.sync-error-box.hidden,
+.nav-pill-admin.hidden {
+  display: none !important;
+}
+
+.auth-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3.5px solid #e2e8f0;
+  border-top-color: var(--brand-purple);
+  animation: spinAuth 0.75s linear infinite;
+}
+
+@keyframes spinAuth {
+  to { transform: rotate(360deg); }
+}
+
+.nav-pill-admin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  box-shadow: 0 4px 12px rgba(91, 66, 243, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  white-space: nowrap;
+}
+
+.nav-pill-admin:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(91, 66, 243, 0.35);
+}
+
+.admin-modal-card {
+  width: min(820px, calc(100vw - 24px));
+  max-height: min(88vh, 840px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.admin-modal-body {
+  padding: 18px 24px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.admin-section {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-section-head h3 {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.admin-create-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.admin-pass-row {
+  display: flex;
+  gap: 8px;
+}
+
+.admin-pass-row .sync-input {
+  flex: 1;
+}
+
+.admin-created-banner {
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
+  border: 1.5px solid #86efac;
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-created-banner strong {
+  color: #166534;
+  font-size: 14px;
+}
+
+.admin-cred-box {
+  background: #ffffff;
+  border: 1px solid #bbf7d0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #1e293b;
+}
+
+.admin-user-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-user-row {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-user-row.is-locked {
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.admin-user-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-user-name {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.admin-role-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.admin-role-pill.is-admin {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.admin-role-pill.is-student {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.admin-role-pill.is-locked {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.admin-user-meta {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.admin-user-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-inline-reset {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.admin-inline-reset .sync-input {
+  max-width: 240px;
+  padding: 8px 12px;
+  font-size: 13.5px;
+}
+
+@media (max-width: 680px) {
+  .admin-create-grid {
+    grid-template-columns: 1fr;
+  }
+  .auth-gate-card {
+    padding: 22px 18px;
+  }
+}
+
 .avatar-btn {
   width: 36px;
   height: 36px;
