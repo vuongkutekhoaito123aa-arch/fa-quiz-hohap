@@ -1248,14 +1248,6 @@
       state.activeModuleId = route.id === "clinical-mix-tieuhoa" ? "tieuhoa" : getReviewSetModule(route.id).id;
     }
 
-    const navHohap = document.getElementById("nav-hohap");
-    const navTieuhoa = document.getElementById("nav-tieuhoa");
-    if (navHohap) {
-      navHohap.classList.toggle("active", route.view !== "home" && state.activeModuleId === "hohap");
-    }
-    if (navTieuhoa) {
-      navTieuhoa.classList.toggle("active", route.view !== "home" && state.activeModuleId === "tieuhoa");
-    }
     updateTopBadges();
 
     if (route.view !== "mix-exam") {
