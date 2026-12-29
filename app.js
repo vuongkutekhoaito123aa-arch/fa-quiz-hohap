@@ -9,13 +9,15 @@
 (function () {
   "use strict";
 
+  const ACADEMIC_YEARS = [2, 3, 4, 5, 6];
   const MODULES = {
     hohap: {
       id: "hohap",
+      year: 2,
       name: "Hô Hấp",
       fullName: "Module Hô Hấp",
       school: "Y THÁI BÌNH",
-      eyebrow: "Y THÁI BÌNH • HOHAP / LÝ THUYẾT & QUIZ",
+      eyebrow: "NĂM 2 • Y THÁI BÌNH • HÔ HẤP / LÝ THUYẾT & QUIZ",
       cardColor: "#3F69B8",
       heroStyle: "",
       icon: "lungs",
@@ -36,10 +38,11 @@
     },
     tieuhoa: {
       id: "tieuhoa",
+      year: 2,
       name: "Tiêu Hóa",
       fullName: "Module Tiêu Hóa",
       school: "Y THÁI BÌNH",
-      eyebrow: "Y THÁI BÌNH • TIEU HOA / LÝ THUYẾT & QUIZ",
+      eyebrow: "NĂM 2 • Y THÁI BÌNH • TIÊU HÓA / LÝ THUYẾT & QUIZ",
       cardColor: "#0F8B8D",
       heroStyle: "",
       icon: "stomach",
@@ -57,9 +60,71 @@
       defaultFilterPlaceholder: "Lọc theo tên bài, thư mục, file (HÓA SINH GAN.pdf, CHI1.pdf...)",
       leakSubtitle:
         "Khu vực <strong>Làm đề leak</strong> dành riêng cho <strong>Module Tiêu Hóa</strong>. Khi bổ sung các file đề leak / Pretest của môn Tiêu Hóa, toàn bộ câu hỏi chuẩn hóa A–B–C–D sẽ tự động sẵn sàng tại đây."
+    },
+    noitiet: {
+      id: "noitiet",
+      year: 3,
+      name: "Hệ Nội Tiết",
+      fullName: "Module Hệ Nội Tiết",
+      school: "Y THÁI BÌNH",
+      eyebrow: "NĂM 3 • Y THÁI BÌNH • HỆ NỘI TIẾT / LÝ THUYẾT & QUIZ",
+      cardColor: "#7C3AED",
+      heroStyle: "",
+      icon: "endocrine",
+      hash: "#noitiet",
+      mixHash: "#mix-exam-noitiet",
+      clinicalExamId: "clinical-mix-noitiet",
+      data: window.NOITIET_DATA || { folders: [], lessons: [] },
+      quiz: window.NOITIET_QUIZ || {},
+      reviewSets: window.NOITIET_REVIEW_SETS || [],
+      leakQuiz: window.NOITIET_LEAK_QUIZ || [],
+      midtermIds: ["nt01", "nt02", "nt03", "nt04", "nt05", "nt06", "nt07", "nt08"],
+      midtermLabel: "📘 Nửa đầu (Bài 1–8)",
+      secondIds: ["nt09", "nt10", "nt11", "nt12", "nt13", "nt14", "nt15", "nt16"],
+      secondLabel: "📕 Nửa sau (Bài 9–16)",
+      defaultFilterPlaceholder: "Lọc theo tên bài, tuyến (giáp, yên, thượng thận, tụy, insulin...)",
+      leakSubtitle:
+        "Khu vực <strong>Làm đề leak</strong> dành riêng cho <strong>Module Hệ Nội Tiết</strong>. Khi bổ sung các file đề leak / Pretest của môn Nội Tiết, toàn bộ câu hỏi chuẩn hóa A–B–C–D sẽ tự động sẵn sàng tại đây."
+    },
+    sinhduc: {
+      id: "sinhduc",
+      year: 3,
+      name: "Sinh Dục – Sinh Sản",
+      fullName: "Module Sinh Dục – Sinh Sản",
+      school: "Y THÁI BÌNH",
+      eyebrow: "NĂM 3 • Y THÁI BÌNH • SINH DỤC – SINH SẢN / LÝ THUYẾT & QUIZ",
+      cardColor: "#D9467A",
+      heroStyle: "",
+      icon: "repro",
+      hash: "#sinhduc",
+      mixHash: "#mix-exam-sinhduc",
+      clinicalExamId: "clinical-mix-sinhduc",
+      data: window.SINHDUC_DATA || { folders: [], lessons: [] },
+      quiz: window.SINHDUC_QUIZ || {},
+      reviewSets: window.SINHDUC_REVIEW_SETS || [],
+      leakQuiz: window.SINHDUC_LEAK_QUIZ || [],
+      midtermIds: ["sd01", "sd02", "sd03", "sd04", "sd05", "sd06", "sd07", "sd08", "sd09", "sd10", "sd11"],
+      midtermLabel: "📘 Nửa đầu (Bài 1–11)",
+      secondIds: ["sd12", "sd13", "sd14", "sd15", "sd16", "sd17", "sd18", "sd19", "sd20", "sd21", "sd22", "sd23"],
+      secondLabel: "📕 Nửa sau (Bài 12–23)",
+      defaultFilterPlaceholder: "Lọc theo tên bài, phôi thai, tử cung, buồng trứng, kinh nguyệt...",
+      leakSubtitle:
+        "Khu vực <strong>Làm đề leak</strong> dành riêng cho <strong>Module Sinh Dục – Sinh Sản</strong>. Khi bổ sung các file đề leak / Pretest của môn Sinh Dục – Sinh Sản, toàn bộ câu hỏi chuẩn hóa A–B–C–D sẽ tự động sẵn sàng tại đây."
     }
   };
-  const MODULE_ORDER = ["hohap", "tieuhoa"];
+  const MODULE_ORDER = ["hohap", "tieuhoa", "noitiet", "sinhduc"];
+
+  function getModulesForYear(year) {
+    return MODULE_ORDER.map((id) => MODULES[id]).filter((m) => m.year === Number(year));
+  }
+
+  function createModuleMap(factoryFn) {
+    const out = {};
+    MODULE_ORDER.forEach((mid) => {
+      out[mid] = factoryFn(mid);
+    });
+    return out;
+  }
 
   function getModule(modId) {
     return MODULES[modId] || MODULES.hohap;
@@ -94,6 +159,7 @@
   const STORAGE_WRONG_KEY = "faquiz_hohap_wrong_v1";
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
   const STORAGE_MIX_HISTORY_KEY = "faquiz_mix_history_v1";
+  const STORAGE_YEAR_KEY = "faquiz_selected_year_v1";
   const GP_AUDIT_MIGRATION_KEY = "faquiz_rm_old6docx_20261223h_done";
 
   function loadAndMigrateWrongBank() {
@@ -118,10 +184,12 @@
     return bank;
   }
 
+  const savedYearInit = Number(loadJson(STORAGE_YEAR_KEY, 2));
   const state = {
+    selectedYear: ACADEMIC_YEARS.includes(savedYearInit) ? savedYearInit : 2,
     activeModuleId: "hohap",
-    moduleTab: { hohap: "folders", tieuhoa: "folders" },
-    moduleQuery: { hohap: "", tieuhoa: "" },
+    moduleTab: createModuleMap(() => "folders"),
+    moduleQuery: createModuleMap(() => ""),
     folderTab: "lessons", // "lessons" | "quiz" | "retry"
     readerMode: "summary", // "summary" | "pdf" | "split" | "quiz" | "retry"
     darkReader: false,
@@ -143,10 +211,7 @@
       lastCreatedCred: null // { username, displayName, password, role, actionLabel }
     },
     quizSessions: {},
-    mixExamByModule: {
-      hohap: createMixExamState(),
-      tieuhoa: createMixExamState()
-    }
+    mixExamByModule: createModuleMap(() => createMixExamState())
   };
   let mixTimerInterval = null;
 
@@ -1038,6 +1103,29 @@
         <path d="M56 62c6-4 15-4 21 2 5 5 6 14 1 20-5 6-15 8-23 5"/>
         <path d="M22 93c-4 4-6 10-4 17"/>
       </svg>`,
+    endocrine: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M64 16v28"/>
+        <path d="M56 24h16M56 34h16"/>
+        <path d="M64 90v22"/>
+        <path d="M56 100h16"/>
+        <path d="M54 74h20"/>
+        <path d="M54 58c-5-14-20-20-28-10-8 10-7 32 4 44 8 8 20 5 24-8V58Z"/>
+        <path d="M74 58c5-14 20-20 28-10 8 10 7 32-4 44-8 8-20 5-24-8V58Z"/>
+        <circle cx="38" cy="64" r="3" fill="currentColor" stroke="none"/>
+        <circle cx="90" cy="64" r="3" fill="currentColor" stroke="none"/>
+        <circle cx="39" cy="80" r="3" fill="currentColor" stroke="none"/>
+        <circle cx="89" cy="80" r="3" fill="currentColor" stroke="none"/>
+      </svg>`,
+    repro: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M48 44c0-8 7-14 16-14s16 6 16 14c0 14-6 26-10 38v28H58V82c-4-12-10-24-10-38Z"/>
+        <path d="M48 44c-14-10-30-6-32 10-1 8 3 15 10 17"/>
+        <path d="M80 44c14-10 30-6 32 10 1 8-3 15-10 17"/>
+        <ellipse cx="30" cy="70" rx="8" ry="6"/>
+        <ellipse cx="98" cy="70" rx="8" ry="6"/>
+        <path d="M56 54c4 5 12 5 16 0"/>
+      </svg>`,
     parasite: `
       <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
         <path d="M45 34c9-10 24-12 31-5 6 6 2 16-7 22-8 5-16 14-14 28 2 13 11 20 19 26 7 5 4 14-4 14-12 0-27-14-30-35-3-19 2-38 5-50Z"/>
@@ -1193,17 +1281,12 @@
     const hash = (window.location.hash || "#home").replace(/^#/, "");
     const parts = hash.split("/").filter(Boolean);
     if (!parts.length || parts[0] === "home") return { view: "home" };
-    if (parts[0] === "hohap") {
-      return { view: "module", modId: "hohap", sub: parts[1] || null };
+    if (MODULES[parts[0]]) {
+      return { view: "module", modId: parts[0], sub: parts[1] || null };
     }
-    if (parts[0] === "tieuhoa") {
-      return { view: "module", modId: "tieuhoa", sub: parts[1] || null };
-    }
-    if (parts[0] === "mix-exam") {
-      return { view: "mix-exam", modId: "hohap", sub: parts[1] || null };
-    }
-    if (parts[0] === "mix-exam-tieuhoa") {
-      return { view: "mix-exam", modId: "tieuhoa", sub: parts[1] || null };
+    const mixMod = MODULE_ORDER.map((id) => MODULES[id]).find((m) => m.mixHash === `#${parts[0]}`);
+    if (mixMod) {
+      return { view: "mix-exam", modId: mixMod.id, sub: parts[1] || null };
     }
     if (parts[0] === "exam" && parts[1]) {
       return { view: "exam", id: parts[1], sub: parts[2] || "quiz" };
@@ -1237,18 +1320,27 @@
     }
     const route = parseRoute();
 
-    // Resolve active module for topbar highlight & wrong pill link
+    // Resolve active module & sync selected year cleanly
     if (route.view === "module" || route.view === "mix-exam") {
       state.activeModuleId = route.modId;
+      state.selectedYear = getModule(route.modId).year;
     } else if (route.view === "folder") {
-      state.activeModuleId = getFolderModule(route.id).id;
+      const m = getFolderModule(route.id);
+      state.activeModuleId = m.id;
+      state.selectedYear = m.year;
     } else if (route.view === "lesson") {
-      state.activeModuleId = getLessonModule(route.id).id;
+      const m = getLessonModule(route.id);
+      state.activeModuleId = m.id;
+      state.selectedYear = m.year;
     } else if (route.view === "exam") {
-      state.activeModuleId = route.id === "clinical-mix-tieuhoa" ? "tieuhoa" : getReviewSetModule(route.id).id;
+      const clinMod = MODULE_ORDER.map((id) => MODULES[id]).find((m) => m.clinicalExamId === route.id);
+      const m = clinMod || getReviewSetModule(route.id);
+      state.activeModuleId = m.id;
+      state.selectedYear = m.year;
     }
 
     updateTopBadges();
+    updateYearSelectorUI();
 
     if (route.view !== "mix-exam") {
       stopMixTimer();
@@ -1306,41 +1398,67 @@
   }
 
   function renderHome(root) {
-    const cardsHtml = MODULE_ORDER.map((mid) => {
-      const mod = getModule(mid);
-      const lessons = mod.data.lessons || [];
-      const folders = mod.data.folders || [];
-      const totalQuiz = getModuleQuizCount(mid);
-      const wrongMod = getWrongQuestionsForModule(mid).length;
-      const doneCount = lessons.filter((l) => state.completed.has(l.id)).length;
+    const yearMods = getModulesForYear(state.selectedYear);
 
-      let footerLabel = `${folders.length} thư mục • ${totalQuiz} câu Trắc nghiệm →`;
-      if (wrongMod > 0) {
-        footerLabel = `${totalQuiz} câu Quiz • 🔁 ${wrongMod} câu sai →`;
-      } else if (doneCount > 0) {
-        footerLabel = `Đã học ${doneCount}/${lessons.length} • ${totalQuiz} câu Quiz →`;
-      }
+    if (!yearMods.length) {
+      const quickBtns = ACADEMIC_YEARS.filter((y) => getModulesForYear(y).length > 0)
+        .map(
+          (y) =>
+            `<button type="button" class="action-btn is-primary" data-jump-year="${y}">🎓 Xem Năm ${y} (${getModulesForYear(y).length} môn) →</button>`
+        )
+        .join("");
 
-      return `
-        <article
-          class="subject-card is-featured"
-          style="background-color: ${mod.cardColor};"
-          data-subject-id="${mod.id}"
-          tabindex="0"
-          role="button"
-          aria-label="${mod.name} — ${mod.school}"
-        >
-          <span class="card-badge-live"><span class="live-dot"></span>${lessons.length} tài liệu + Quiz</span>
-          <div class="subject-school">${mod.school}</div>
-          <h2 class="subject-title">${mod.name}</h2>
-          <div class="subject-icon" aria-hidden="true">${ICONS[mod.icon] || ICONS.lungs}</div>
-          <div class="subject-footer-pill">${footerLabel}</div>
-        </article>
+      root.innerHTML = `
+        <section class="year-empty-card" aria-label="Chưa có môn học">
+          <h2>🎓 Năm ${state.selectedYear} — Sắp cập nhật</h2>
+          <p>Hiện chưa có tài liệu môn học nào trong mục <strong>Năm ${state.selectedYear}</strong>. Bạn có thể chuyển nhanh sang các năm học đã có đầy đủ tài liệu &amp; trắc nghiệm bên dưới hoặc chọn từ mục <strong>Năm học</strong> trên thanh công cụ.</p>
+          <div class="year-empty-actions">${quickBtns}</div>
+        </section>
       `;
-    }).join("");
+      root.querySelectorAll("[data-jump-year]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectAcademicYear(Number(btn.getAttribute("data-jump-year")));
+        });
+      });
+      return;
+    }
 
-    const gridModCls = MODULE_ORDER.length === 1 ? " single-card" : MODULE_ORDER.length === 2 ? " two-cards" : "";
-    root.innerHTML = `<section class="subject-grid${gridModCls}" aria-label="Danh sách môn học">${cardsHtml}</section>`;
+    const cardsHtml = yearMods
+      .map((mod) => {
+        const lessons = mod.data.lessons || [];
+        const folders = mod.data.folders || [];
+        const totalQuiz = getModuleQuizCount(mod.id);
+        const wrongMod = getWrongQuestionsForModule(mod.id).length;
+        const doneCount = lessons.filter((l) => state.completed.has(l.id)).length;
+
+        let footerLabel = `${folders.length} thư mục • ${totalQuiz} câu Trắc nghiệm →`;
+        if (wrongMod > 0) {
+          footerLabel = `${totalQuiz} câu Quiz • 🔁 ${wrongMod} câu sai →`;
+        } else if (doneCount > 0) {
+          footerLabel = `Đã học ${doneCount}/${lessons.length} • ${totalQuiz} câu Quiz →`;
+        }
+
+        return `
+          <article
+            class="subject-card is-featured"
+            style="background-color: ${mod.cardColor};"
+            data-subject-id="${mod.id}"
+            tabindex="0"
+            role="button"
+            aria-label="${mod.name} — Năm ${mod.year} — ${mod.school}"
+          >
+            <span class="card-badge-live"><span class="live-dot"></span>${lessons.length} tài liệu + Quiz</span>
+            <div class="subject-school">${mod.school}</div>
+            <h2 class="subject-title">${mod.name}</h2>
+            <div class="subject-icon" aria-hidden="true">${ICONS[mod.icon] || ICONS.lungs}</div>
+            <div class="subject-footer-pill">${footerLabel}</div>
+          </article>
+        `;
+      })
+      .join("");
+
+    const gridModCls = yearMods.length === 1 ? " single-card" : yearMods.length === 2 ? " two-cards" : "";
+    root.innerHTML = `<section class="subject-grid${gridModCls}" aria-label="Danh sách môn học Năm ${state.selectedYear}">${cardsHtml}</section>`;
 
     root.querySelectorAll(".subject-card").forEach((card) => {
       const handler = () => {
@@ -3310,8 +3428,9 @@
   }
 
   function renderExamSet(root, setId, subTab) {
-    if (setId === "clinical-mix" || setId === "clinical-mix-tieuhoa") {
-      const mod = setId === "clinical-mix-tieuhoa" ? MODULES.tieuhoa : MODULES.hohap;
+    const clinMod = MODULE_ORDER.map((id) => MODULES[id]).find((m) => m.clinicalExamId === setId);
+    if (clinMod) {
+      const mod = clinMod;
       const allQs = getAllLessonQuiz(mod.id);
       const wrongMod = getWrongQuestionsForModule(mod.id);
       const totalLessons = mod.data.lessons.length;
@@ -4887,49 +5006,55 @@
     const pct = total > 0 ? Math.round((done / total) * 100) : 0;
     const totalWrong = getWrongCountAll();
 
-    const moduleSectionsHtml = MODULE_ORDER.map((mid) => {
-      const mod = getModule(mid);
-      const mLessons = mod.data.lessons || [];
-      const mDone = mLessons.filter((l) => state.completed.has(l.id)).length;
-      const mWrong = getWrongQuestionsForModule(mid).length;
-      const rows = (mod.data.folders || [])
-        .map((f) => {
-          const lessons = getLessonsInFolder(f);
-          const fDone = lessons.filter((l) => state.completed.has(l.id)).length;
-          const fQuiz = getFolderQuiz(f).length;
-          const fWrong = getWrongQuestionsForFolder(f).length;
-          return `
-            <div class="progress-row">
-              <div>
-                <strong>${f.name}</strong>
-                <div style="font-size:12.5px; color:var(--text-muted);">${lessons.map((l) => l.code).join(", ")} • 📝 ${fQuiz} câu Quiz</div>
-              </div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                ${
-                  fWrong > 0
-                    ? `<a href="#folder/${f.id}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${fWrong} sai</a>`
-                    : ""
-                }
-                <span style="font-weight:800; color:${fDone === lessons.length ? "#16a34a" : "var(--brand-purple)"};">
-                  ${fDone}/${lessons.length}
-                </span>
-              </div>
-            </div>
-          `;
-        })
-        .join("");
+    const moduleSectionsHtml = ACADEMIC_YEARS.filter((y) => getModulesForYear(y).length > 0)
+      .map((y) => {
+        const modsHtml = getModulesForYear(y)
+          .map((mod) => {
+            const mLessons = mod.data.lessons || [];
+            const mDone = mLessons.filter((l) => state.completed.has(l.id)).length;
+            const mWrong = getWrongQuestionsForModule(mod.id).length;
+            const rows = (mod.data.folders || [])
+              .map((f) => {
+                const lessons = getLessonsInFolder(f);
+                const fDone = lessons.filter((l) => state.completed.has(l.id)).length;
+                const fQuiz = getFolderQuiz(f).length;
+                const fWrong = getWrongQuestionsForFolder(f).length;
+                return `
+                  <div class="progress-row">
+                    <div>
+                      <strong>${f.name}</strong>
+                      <div style="font-size:12.5px; color:var(--text-muted);">${lessons.map((l) => l.code).join(", ")} • 📝 ${fQuiz} câu Quiz</div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:8px;">
+                      ${
+                        fWrong > 0
+                          ? `<a href="#folder/${f.id}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${fWrong} sai</a>`
+                          : ""
+                      }
+                      <span style="font-weight:800; color:${fDone === lessons.length && lessons.length > 0 ? "#16a34a" : "var(--brand-purple)"};">
+                        ${fDone}/${lessons.length}
+                      </span>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("");
 
-      return `
-        <div class="progress-module-head">
-          <span>📚 ${escapeHtml(mod.fullName)}</span>
-          <div style="display:flex; align-items:center; gap:8px;">
-            ${mWrong > 0 ? `<a href="${mod.hash}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${mWrong} sai</a>` : ""}
-            <span style="color:var(--brand-purple);">${mDone}/${mLessons.length} bài</span>
-          </div>
-        </div>
-        <div>${rows}</div>
-      `;
-    }).join("");
+            return `
+              <div class="progress-module-head">
+                <span>📚 ${escapeHtml(mod.fullName)}</span>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  ${mWrong > 0 ? `<a href="${mod.hash}/retry" class="retry-pill-badge" data-close-prog="1">🔁 ${mWrong} sai</a>` : ""}
+                  <span style="color:var(--brand-purple);">${mDone}/${mLessons.length} bài</span>
+                </div>
+              </div>
+              <div>${rows}</div>
+            `;
+          })
+          .join("");
+        return `<div class="progress-year-divider">🎓 NĂM ${y}</div>${modsHtml}`;
+      })
+      .join("");
 
     const curUser = state.authSession && state.authSession.user;
     progressBody.innerHTML = `
@@ -4943,7 +5068,7 @@
         </button>
       </div>
       <div style="display:flex; justify-content:space-between; align-items:baseline;">
-        <strong>Tổng tiến độ (Hô Hấp &amp; Tiêu Hóa)</strong>
+        <strong>Tổng tiến độ toàn bộ các Năm học</strong>
         <span style="font-size:18px; font-weight:800; color:var(--brand-purple);">${done}/${total} bài (${pct}%)</span>
       </div>
       <div class="progress-bar-wrap">
@@ -5269,10 +5394,7 @@
     state.mixHistory = [];
     state.autoScroll = true;
     state.quizSessions = {};
-    state.mixExamByModule = {
-      hohap: createMixExamState(),
-      tieuhoa: createMixExamState()
-    };
+    state.mixExamByModule = createModuleMap(() => createMixExamState());
     try {
       localStorage.removeItem(STORAGE_DONE_KEY);
       localStorage.removeItem(STORAGE_WRONG_KEY);
@@ -6133,6 +6255,84 @@
   }
 
   // --------------------------------------------------------------------------
+  // Academic Year Selector (Năm 2 – Năm 6) in Topbar
+  // --------------------------------------------------------------------------
+  const navYearWrap = document.getElementById("nav-year-wrap");
+  const navYearBtn = document.getElementById("nav-year-btn");
+  const navYearLabel = document.getElementById("nav-year-label");
+  const navYearMenu = document.getElementById("nav-year-menu");
+
+  function closeYearMenu() {
+    if (navYearMenu) navYearMenu.classList.add("hidden");
+    if (navYearBtn) navYearBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function selectAcademicYear(year) {
+    const y = ACADEMIC_YEARS.includes(Number(year)) ? Number(year) : 2;
+    state.selectedYear = y;
+    try {
+      localStorage.setItem(STORAGE_YEAR_KEY, JSON.stringify(y));
+    } catch {
+      // Ignore storage issues
+    }
+    closeYearMenu();
+    updateYearSelectorUI();
+    navigate("#home");
+  }
+
+  function updateYearSelectorUI() {
+    if (navYearLabel) {
+      navYearLabel.textContent = `Năm học: Năm ${state.selectedYear}`;
+    }
+    if (!navYearMenu) return;
+    navYearMenu.innerHTML = ACADEMIC_YEARS.map((y) => {
+      const mods = getModulesForYear(y);
+      const isActive = y === state.selectedYear;
+      const subText = mods.length
+        ? mods.map((m) => m.name).join(" • ")
+        : "Sắp cập nhật tài liệu";
+      const badgeText = mods.length ? `${mods.length} môn` : "Trống";
+      return `
+        <button
+          type="button"
+          class="nav-year-opt ${isActive ? "active" : ""}"
+          data-year-opt="${y}"
+          role="option"
+          aria-selected="${isActive ? "true" : "false"}"
+        >
+          <span class="nav-year-opt-main">
+            <span class="nav-year-opt-title">${isActive ? "✓ " : ""}Năm ${y}</span>
+            <span class="nav-year-opt-sub">${escapeHtml(subText)}</span>
+          </span>
+          <span class="nav-year-opt-badge ${mods.length ? "has-data" : ""}">${badgeText}</span>
+        </button>
+      `;
+    }).join("");
+
+    navYearMenu.querySelectorAll("[data-year-opt]").forEach((optBtn) => {
+      optBtn.addEventListener("click", () => {
+        selectAcademicYear(Number(optBtn.getAttribute("data-year-opt")));
+      });
+    });
+  }
+
+  if (navYearBtn && navYearMenu) {
+    navYearBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!state.authSession) return;
+      const opening = navYearMenu.classList.contains("hidden");
+      updateYearSelectorUI();
+      navYearMenu.classList.toggle("hidden", !opening);
+      navYearBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+    });
+    document.addEventListener("click", (e) => {
+      if (navYearWrap && !navYearWrap.contains(e.target)) {
+        closeYearMenu();
+      }
+    });
+  }
+
+  // --------------------------------------------------------------------------
   // Event Listeners & Boot
   // --------------------------------------------------------------------------
   document.getElementById("open-search-btn").addEventListener("click", () => {
@@ -6220,12 +6420,14 @@
       closeMixConfirmModal();
       closeSyncModal();
       closeAdminModal();
+      closeYearMenu();
     }
   });
 
   window.addEventListener("hashchange", render);
 
   updateTopBadges();
+  updateYearSelectorUI();
   updateSyncTopbar();
   bootAuth();
 })();

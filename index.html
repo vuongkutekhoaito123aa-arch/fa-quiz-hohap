@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Web Trắc Nghiệm — Module Hô Hấp &amp; Tiêu Hóa</title>
+  <title>Web Trắc Nghiệm — Y Dược Thái Bình</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261229a" />
+  <link rel="stylesheet" href="styles.css?v=20261229c" />
 </head>
 <body class="is-auth-locked">
   <!-- Mandatory Full-Screen Login Gate (blocks app until authenticated) -->
@@ -35,7 +35,7 @@
         </span>
         <div>
           <h1 id="auth-gate-title"><span class="brand-fa">Web</span> <span class="brand-quiz">Trắc Nghiệm</span></h1>
-          <p class="auth-gate-sub">Module Hô Hấp &amp; Tiêu Hóa • Y Dược Thái Bình</p>
+          <p class="auth-gate-sub">Hệ thống ôn thi theo Năm học • Y Dược Thái Bình</p>
         </div>
       </div>
 
@@ -120,14 +120,19 @@
       </a>
 
       <nav class="topbar-nav" aria-label="Điều hướng chính">
-        <a href="#hohap/retry" class="nav-pill-wrong" id="nav-wrong-pill" title="Làm lại các câu quiz đã chọn sai">
-          🔁 CÂU SAI <span id="nav-wrong-badge">0</span>
-        </a>
+        <div class="nav-year-wrap" id="nav-year-wrap">
+          <button type="button" class="nav-pill-year" id="nav-year-btn" aria-haspopup="listbox" aria-expanded="false" title="Chọn năm học (Năm 2 – Năm 6)">
+            <span aria-hidden="true">🎓</span>
+            <span id="nav-year-label">Năm học: Năm 2</span>
+            <span class="nav-year-caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="nav-year-menu hidden" id="nav-year-menu" role="listbox" aria-label="Chọn năm học"></div>
+        </div>
         <button type="button" class="nav-link nav-btn" id="open-search-btn" title="Tìm kiếm nhanh (Ctrl+K)">
           TÌM KIẾM
         </button>
         <button type="button" class="nav-pill-upgrade" id="open-progress-btn">
-          TIẾN ĐỘ <span id="nav-progress-badge">0/32</span>
+          TIẾN ĐỘ <span id="nav-progress-badge">0/71</span>
         </button>
         <button type="button" class="nav-pill-admin hidden" id="open-admin-btn" title="Quản lý &amp; tạo tài khoản người dùng (Chỉ Admin)">
           👑 QUẢN TRỊ
@@ -160,7 +165,7 @@
         <input
           type="text"
           id="global-search-input"
-          placeholder="Tìm bài học Hô Hấp &amp; Tiêu Hóa, tên file, thuật ngữ y khoa (COPD, mật, dạ dày, gan, PPI...)"
+          placeholder="Tìm bài học (Năm 2, Năm 3), tên file, thuật ngữ y khoa (COPD, mật, giáp, insulin, phôi thai...)"
           autocomplete="off"
         />
         <button type="button" class="modal-close-btn" id="close-search-btn" aria-label="Đóng tìm kiếm">ESC</button>
@@ -174,7 +179,7 @@
     <div class="modal-card info-modal-card">
       <div class="info-modal-head">
         <div>
-          <span class="modal-eyebrow">MODULE HÔ HẤP &amp; TIÊU HÓA • TBUMP</span>
+          <span class="modal-eyebrow">HỆ THỐNG MODULE Y KHOA • TBUMP</span>
           <h2 id="progress-modal-title">Tiến độ ôn tập Lý thuyết</h2>
         </div>
         <button type="button" class="icon-close-btn" id="close-progress-btn" aria-label="Đóng">✕</button>
@@ -194,13 +199,13 @@
         <button type="button" class="icon-close-btn" id="close-info-btn" aria-label="Đóng">✕</button>
       </div>
       <div class="info-modal-body">
-        <p>Trang web tổng hợp đầy đủ tài liệu lý thuyết gốc và ngân hàng câu hỏi trắc nghiệm cho <strong>2 Module lớn</strong> (Đại học Y Dược Thái Bình):</p>
+        <p>Trang web tổng hợp đầy đủ tài liệu lý thuyết gốc và ngân hàng câu hỏi trắc nghiệm theo từng <strong>Năm học</strong> (Đại học Y Dược Thái Bình):</p>
         <ul class="info-list">
-          <li><strong>Module Hô Hấp:</strong> <strong>15 tài liệu gốc</strong> (7 thư mục phân môn), <strong>2.192 câu Trắc nghiệm</strong> theo bài &amp; đề ôn tập cùng <strong>171 câu Đề Leak</strong> chuẩn hóa.</li>
-          <li><strong>Module Tiêu Hóa:</strong> <strong>17 tài liệu PDF gốc</strong> từ <code>E:\Tai Lieu\Tieu Hoa</code> (7 thư mục phân môn) kèm tóm tắt trọng tâm, trình xem PDF tích hợp và ngân hàng trắc nghiệm chuẩn hóa.</li>
-          <li><strong>Hệ thống ôn thi thống nhất:</strong> Tự chấm điểm <strong>thang 10</strong>, <strong>Trộn đề thi thử 30/60 câu</strong> (ẩn đáp án tới khi nộp + lưu Lịch sử bài hay quên/sai), khóa đáp án chống sửa, tự cuộn xuống câu dưới và mục <strong>Làm lại quiz sai</strong> ở mọi phân môn &amp; bài học.</li>
+          <li><strong>Năm 2:</strong> <strong>Hô Hấp</strong> (15 tài liệu, 2.192 câu Trắc nghiệm + 171 câu Đề Leak) và <strong>Tiêu Hóa</strong> (17 tài liệu PDF gốc, 204 câu Trắc nghiệm).</li>
+          <li><strong>Năm 3:</strong> <strong>Hệ Nội Tiết</strong> (16 tài liệu PDF gốc) và <strong>Sinh Dục – Sinh Sản</strong> (23 tài liệu PDF gốc) kèm tóm tắt trọng tâm, PDF nhúng trực tiếp và ngân hàng trắc nghiệm chuẩn hóa.</li>
+          <li><strong>Hệ thống ôn thi thống nhất:</strong> Chọn <strong>Năm học</strong> ngay trên thanh công cụ, tự chấm điểm <strong>thang 10</strong>, <strong>Trộn đề thi thử 30/60 câu</strong>, khóa đáp án chống sửa, tự cuộn và đồng bộ tài khoản đám mây.</li>
         </ul>
-        <p class="info-tip">💡 Mẹo: Nhấn <kbd>Ctrl</kbd> + <kbd>K</kbd> bất cứ lúc nào để tìm nhanh từ khóa trong tất cả 32 bài học của cả 2 module.</p>
+        <p class="info-tip">💡 Mẹo: Nhấn <kbd>Ctrl</kbd> + <kbd>K</kbd> bất cứ lúc nào để tìm nhanh từ khóa trong tất cả các bài học của mọi năm học.</p>
       </div>
     </div>
   </div>
@@ -269,7 +274,11 @@
   <script src="data/leak-data.js?v=20261226a"></script>
   <script src="data/tieuhoa-data.js?v=20261226a"></script>
   <script src="data/tieuhoa-quiz.js?v=20261226a"></script>
+  <script src="data/noitiet-data.js?v=20261229c"></script>
+  <script src="data/noitiet-quiz.js?v=20261229c"></script>
+  <script src="data/sinhduc-data.js?v=20261229c"></script>
+  <script src="data/sinhduc-quiz.js?v=20261229c"></script>
   <script src="data/cloud-sync.js?v=20261229a"></script>
-  <script src="app.js?v=20261229b"></script>
+  <script src="app.js?v=20261229c"></script>
 </body>
 </html>
