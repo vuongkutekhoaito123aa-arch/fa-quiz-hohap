@@ -100,7 +100,7 @@ button {
 }
 
 .brand-text {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 800;
   letter-spacing: -0.4px;
   line-height: 1;
@@ -118,16 +118,19 @@ button {
 .topbar-nav {
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .nav-link {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.45px;
   color: #6b7280;
   transition: color 0.15s ease;
-  padding: 6px 4px;
+  padding: 6px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .nav-link:hover,
@@ -141,11 +144,13 @@ button {
   gap: 6px;
   background: var(--pill-yellow-bg);
   color: var(--pill-yellow-text);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.5px;
-  padding: 9px 18px;
+  letter-spacing: 0.4px;
+  padding: 7px 13px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
@@ -158,19 +163,20 @@ button {
 .nav-pill-sync {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   background: #eef2ff;
   color: #4338ca;
   border: 1px solid #c7d2fe;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.4px;
-  padding: 8px 14px;
+  letter-spacing: 0.3px;
+  padding: 7px 12px;
   border-radius: 999px;
-  max-width: 170px;
+  max-width: 155px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex-shrink: 1;
   transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
@@ -554,17 +560,18 @@ body.is-auth-locked .app-root {
 .nav-pill-admin {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
   color: #ffffff;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.4px;
-  padding: 8px 14px;
+  letter-spacing: 0.35px;
+  padding: 7px 12px;
   border-radius: 999px;
   box-shadow: 0 4px 12px rgba(91, 66, 243, 0.25);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .nav-pill-admin:hover {
@@ -752,14 +759,15 @@ body.is-auth-locked .app-root {
 }
 
 .avatar-btn {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   background: #f1f5f9;
   color: #94a3b8;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
@@ -855,16 +863,17 @@ body.is-auth-locked .app-root {
 .nav-pill-year {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   background: #eef2ff;
   color: #4338ca;
   border: 1px solid #c7d2fe;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.35px;
-  padding: 8px 14px;
+  letter-spacing: 0.3px;
+  padding: 7px 12px;
   border-radius: 999px;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 
