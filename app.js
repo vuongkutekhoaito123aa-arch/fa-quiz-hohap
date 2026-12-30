@@ -498,7 +498,8 @@
       cs: typeof item.cs === "number" ? item.cs : item.isClinical ? 70 : 0,
       tag: item.tag || (item.isClinical ? "clinical" : "core"),
       ds: typeof item.ds === "number" ? item.ds : item.difficulty === "hard" ? 65 : item.difficulty === "easy" ? 15 : 35,
-      diff: item.diff || item.difficulty || "medium"
+      diff: item.diff || item.difficulty || "medium",
+      finalPick: Boolean(item.finalPick)
     }));
   }
 
@@ -939,20 +940,19 @@
       let s = qual;
 
       if (mode === "final") {
-        // 60 câu Kết thúc học phần: ưu tiên độ khó cao & câu lý thuyết/lâm sàng chuyên sâu
-        s += ds * 1.15;
-        if (it.diff === "hard") s += 30;
-        else if (it.diff === "medium") s += 10;
-        else s -= 22;
+        // 60 câu Kết thúc học phần: chỉ lấy Trung bình & Khó, ưu tiên tối đa các câu tuyển chọn (finalPick) thật hay từng bài
+        s += ds * 1.1;
+        if (it.finalPick) s += 55;
+        if (it.diff === "hard") s += 32;
+        else if (it.diff === "medium") s += 18;
+        else s -= 65; // Tránh câu Dễ trong đề cuối học phần
       } else {
-        // 30 câu Giữa học phần: câu lý thuyết + lâm sàng HAY ở mức độ Trung bình – Khá
-        const distFromMid = Math.abs(ds - 46);
-        const diffFit = Math.max(-18, 28 - distFromMid * 0.72);
-        s += diffFit;
-        if (it.diff === "medium") s += 18;
-        else if (it.diff === "hard" && ds <= 74) s += 6;
-        else if (it.diff === "hard") s -= 8;
-        else s -= 12;
+        // 30 câu Giữa học phần: tập trung câu mức Dễ & Trung bình
+        if (it.diff === "medium") s += 30;
+        else if (it.diff === "easy") s += 24;
+        else s -= 55; // Tránh câu Khó trong đề giữa học phần
+        const distFromMid = Math.abs(ds - 38);
+        s += Math.max(-10, 18 - distFromMid * 0.5);
       }
 
       if (state.wrongBank[it.uid]) s += 7;
@@ -2730,11 +2730,11 @@
               <button type="button" class="mix-mode-card ${mx.mode === "midterm" ? "active" : ""}" data-mix-mode="midterm">
                 <div class="mix-mode-top">
                   <span class="mix-mode-title">📘 Thi Giữa Học Phần (30 câu)</span>
-                  <span class="mix-diff-badge is-medium">Độ khó: Trung bình – Khá</span>
+                  <span class="mix-diff-badge is-medium">Độ khó: Dễ – Trung bình</span>
                 </div>
-                <p class="mix-mode-desc">Tuyển chọn 30 câu lý thuyết hay &amp; lâm sàng cốt lõi ở mức độ trung bình – khá, phân bổ đều giữa các bài bạn đã tick. Phù hợp ôn kiểm tra giữa học phần.</p>
+                <p class="mix-mode-desc">Tuyển chọn 30 câu mức <strong>Dễ &amp; Trung bình</strong> nắm chắc kiến thức nền tảng và trọng tâm cốt lõi, phân bổ đều giữa các bài bạn đã tick. Phù hợp ôn thi giữa học phần.</p>
                 <div class="mix-mode-meta">
-                  <span>🎯 30 câu hay cân bằng</span>
+                  <span>🎯 30 câu Dễ – Trung bình</span>
                   <span>•</span>
                   <span>🔒 Ẩn đáp án tới khi nộp</span>
                   <span>•</span>
@@ -2745,11 +2745,11 @@
               <button type="button" class="mix-mode-card is-hard ${mx.mode === "final" ? "active" : ""}" data-mix-mode="final">
                 <div class="mix-mode-top">
                   <span class="mix-mode-title">🏆 Kết Thúc Học Phần (60 câu)</span>
-                  <span class="mix-diff-badge is-hard">Độ khó: Khó &amp; Chuyên sâu</span>
+                  <span class="mix-diff-badge is-hard">Độ khó: Trung bình – Khó</span>
                 </div>
-                <p class="mix-mode-desc">Ưu tiên mạnh các câu lý thuyết phân biệt khó, cơ chế chuyên sâu, ca bệnh nhiều dữ kiện, thông số xét nghiệm/CĐHA, tương tác/ADR thuốc và bẫy ngoại trừ sát đề thi cuối kỳ.</p>
+                <p class="mix-mode-desc">Chỉ chọn câu mức <strong>Trung bình &amp; Khó</strong>, ưu tiên tối đa các <strong>câu tuyển chọn hay nhất</strong> của từng bài (cơ chế chuyên sâu, ca bệnh lâm sàng, phân biệt GPB/CĐHA, dược lý, bẫy ngoại trừ).</p>
                 <div class="mix-mode-meta">
-                  <span>🔥 60 câu nâng cao</span>
+                  <span>🔥 60 câu tuyển chọn cuối kỳ</span>
                   <span>•</span>
                   <span>🔒 Ẩn đáp án tới khi nộp</span>
                   <span>•</span>
@@ -2887,8 +2887,8 @@
     const modeTitle =
       mx.examTitle ||
       (isFinalMode
-        ? `Kết thúc học phần — ${mx.items.length} câu (Độ khó: Khó & Chuyên sâu)`
-        : `Thi giữa học phần — ${mx.items.length} câu (Độ khó: Trung bình – Khá)`);
+        ? `Kết thúc học phần — ${mx.items.length} câu (Độ khó: Trung bình – Khó • Câu hay tuyển chọn)`
+        : `Thi giữa học phần — ${mx.items.length} câu (Độ khó: Dễ – Trung bình)`);
 
     const pillLabel = isLeakRun
       ? `🔥 Đề Leak • ${mx.items.length} câu`
@@ -3402,8 +3402,8 @@
     mx.examKind = "mix";
     mx.examTitle =
       mx.mode === "final"
-        ? `Kết thúc học phần ${mod.name} — ${picked.length} câu (Độ khó: Khó & Chuyên sâu)`
-        : `Thi giữa học phần ${mod.name} — ${picked.length} câu (Độ khó: Trung bình – Khá)`;
+        ? `Kết thúc học phần ${mod.name} — ${picked.length} câu (Độ khó: Trung bình – Khó • Câu hay tuyển chọn)`
+        : `Thi giữa học phần ${mod.name} — ${picked.length} câu (Độ khó: Dễ – Trung bình)`;
     mx.items = picked;
     mx.answers = {};
     mx.expandedExplain = {};
