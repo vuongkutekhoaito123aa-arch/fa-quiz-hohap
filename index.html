@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261229d" />
+  <link rel="stylesheet" href="styles.css?v=20261230a" />
 </head>
 <body class="is-auth-locked">
   <!-- Mandatory Full-Screen Login Gate (blocks app until authenticated) -->
@@ -266,6 +266,15 @@
     </div>
   </div>
 
+  <!-- Fullscreen Image Lightbox for Original Textbook Figures -->
+  <div class="img-lightbox hidden" id="img-lightbox" role="dialog" aria-modal="true" aria-label="Xem hình ảnh phóng to">
+    <button type="button" class="img-lightbox-close" id="img-lightbox-close" aria-label="Đóng">✕</button>
+    <figure class="img-lightbox-stage">
+      <img id="img-lightbox-img" src="" alt="" />
+      <figcaption id="img-lightbox-cap"></figcaption>
+    </figure>
+  </div>
+
   <!-- Toast Notification -->
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 
@@ -279,6 +288,7 @@
   <script src="data/sinhduc-data.js?v=20261229c"></script>
   <script src="data/sinhduc-quiz.js?v=20261229c"></script>
   <script src="data/cloud-sync.js?v=20261229a"></script>
-  <script src="app.js?v=20261229c"></script>
+  <script src="data/rewrite-pdfs.js?v=20261230a"></script>
+  <script src="app.js?v=20261230a"></script>
 </body>
 </html>

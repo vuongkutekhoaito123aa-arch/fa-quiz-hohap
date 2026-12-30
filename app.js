@@ -191,7 +191,7 @@
     moduleTab: createModuleMap(() => "folders"),
     moduleQuery: createModuleMap(() => ""),
     folderTab: "lessons", // "lessons" | "quiz" | "retry"
-    readerMode: "summary", // "summary" | "pdf" | "split" | "quiz" | "retry"
+    readerMode: "rewrite", // "rewrite" | "pdf" | "quiz" | "retry"
     darkReader: false,
     fontSize: 15,
     autoScroll: true,
@@ -1390,7 +1390,7 @@
       if (route.sub === "quiz") state.readerMode = "quiz";
       else if (route.sub === "retry") state.readerMode = "retry";
       else if (route.sub === "pdf") state.readerMode = "pdf";
-      else if (route.sub === "summary") state.readerMode = "summary";
+      else state.readerMode = "rewrite";
       renderLesson(root, route.id);
     }
 
@@ -3818,6 +3818,42 @@
     });
   }
 
+  const loadedRewriteMods = new Set();
+  const loadingRewritePromises = {};
+
+  function ensureRewriteLoaded(modId) {
+    if (loadedRewriteMods.has(modId)) return Promise.resolve(true);
+    if (loadingRewritePromises[modId]) return loadingRewritePromises[modId];
+    loadingRewritePromises[modId] = new Promise((resolve) => {
+      const s = document.createElement("script");
+      s.src = `data/rewrite-${modId}.js?v=20261229e`;
+      s.async = true;
+      s.onload = () => {
+        loadedRewriteMods.add(modId);
+        resolve(true);
+      };
+      s.onerror = () => resolve(false);
+      document.head.appendChild(s);
+    });
+    return loadingRewritePromises[modId];
+  }
+
+  const imgLightbox = document.getElementById("img-lightbox");
+  const imgLightboxImg = document.getElementById("img-lightbox-img");
+  const imgLightboxCap = document.getElementById("img-lightbox-cap");
+
+  function openImgLightbox(src, caption) {
+    if (!imgLightbox || !imgLightboxImg) return;
+    imgLightboxImg.src = src;
+    imgLightboxImg.alt = caption || "";
+    if (imgLightboxCap) imgLightboxCap.textContent = caption || "";
+    imgLightbox.classList.remove("hidden");
+  }
+
+  function closeImgLightbox() {
+    if (imgLightbox) imgLightbox.classList.add("hidden");
+  }
+
   function renderLesson(root, lessonId) {
     const lesson = getLessonById(lessonId);
     if (!lesson) {
@@ -3835,12 +3871,20 @@
     const lessonQuiz = getLessonQuiz(lesson.id);
     const lessonWrong = getWrongQuestionsForLesson(lesson.id);
 
+    const rwPdfBank = window.FAQUIZ_REWRITE_PDFS || {};
+    const rwPdf = rwPdfBank[lesson.id] || null;
+    if (state.readerMode === "summary" || state.readerMode === "split") {
+      state.readerMode = "rewrite";
+    }
+    const isRewriteMode = state.readerMode === "rewrite";
+    const activeSections = lesson.sections;
+
     const tocHtml = `
       <aside class="toc-sidebar" aria-label="Mục lục bài học">
         <div class="toc-title">Mục lục bài học</div>
         <ul class="toc-list">
           <li><a href="javascript:void(0)" class="toc-link" data-scroll="sec-objectives">Mục tiêu học tập</a></li>
-          ${lesson.sections
+          ${activeSections
             .map(
               (s) =>
                 `<li><a href="javascript:void(0)" class="toc-link" data-scroll="${s.id}">${s.heading}</a></li>`
@@ -3900,6 +3944,66 @@
       </article>
     `;
 
+    const rewritePdfHtml = rwPdf && rwPdf.driveId
+      ? `
+      <section class="pdf-panel" aria-label="Trình xem PDF trình bày lại">
+        <div class="pdf-toolbar">
+          <span>✨ Trình bày lại (PDF): <strong>${escapeHtml(rwPdf.fileName)}</strong>${rwPdf.imageCount > 0 ? ` • Giữ nguyên <strong>${rwPdf.imageCount} hình gốc</strong>` : " • Đầy đủ &amp; logic"}</span>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <a href="https://drive.google.com/file/d/${rwPdf.driveId}/view" target="_blank" rel="noopener" class="action-btn">↗ Mở tab mới</a>
+            <a href="https://drive.google.com/uc?export=download&id=${rwPdf.driveId}" target="_blank" rel="noopener" class="action-btn is-primary">⬇ Tải tài liệu</a>
+          </div>
+        </div>
+        <iframe
+          class="pdf-frame"
+          src="https://drive.google.com/file/d/${rwPdf.driveId}/preview"
+          allow="autoplay"
+          title="Trình bày lại ${escapeHtml(lesson.title)}"
+        ></iframe>
+      </section>
+      `
+      : "";
+
+    const rewriteFallbackHtml = `
+      <article class="article-panel rewrite-panel ${state.darkReader ? "dark-reader" : ""}" style="--reader-font-size: ${state.fontSize}px;">
+        <div class="rewrite-intro-banner">
+          <div>
+            <strong>✨ Chế độ Trình bày lại (PDF) — Đã hoàn thiện cho Module Tiêu Hóa</strong>
+            <p>Hiện toàn bộ <strong>17 bài của Module Tiêu Hóa</strong> đã có bản PDF Trình bày lại đầy đủ kèm hình ảnh gốc trên Google Drive. Module <strong>${escapeHtml(mod.name)}</strong> sẽ được cập nhật tiếp theo — tạm thời hiển thị nội dung hệ thống hóa bên dưới.</p>
+          </div>
+          <a href="#tieuhoa" class="action-btn is-primary">Xem Module Tiêu Hóa →</a>
+        </div>
+        <div class="objectives-box" id="sec-objectives">
+          <h2>Mục tiêu học tập</h2>
+          <ol>
+            ${lesson.objectives.map((obj) => `<li>${obj}</li>`).join("")}
+          </ol>
+        </div>
+        ${lesson.sections
+          .map(
+            (s) => `
+            <section class="article-section" id="${s.id}">
+              <h2>${s.heading}</h2>
+              ${s.html}
+            </section>
+          `
+          )
+          .join("")}
+        ${
+          lesson.reviewQuestions && lesson.reviewQuestions.length
+            ? `
+            <section class="quiz-box" id="sec-quiz">
+              <h2>Câu hỏi tự lượng giá (trong tài liệu gốc)</h2>
+              <ol>
+                ${lesson.reviewQuestions.map((q) => `<li>${q}</li>`).join("")}
+              </ol>
+            </section>
+          `
+            : ""
+        }
+      </article>
+    `;
+
     const pdfHtml = `
       <section class="pdf-panel" aria-label="Trình xem tài liệu gốc">
         <div class="pdf-toolbar">
@@ -3918,12 +4022,12 @@
     `;
 
     let bodyLayout = "";
-    if (state.readerMode === "summary") {
-      bodyLayout = `<div class="reader-content-grid mode-summary">${tocHtml}${articleHtml}</div>`;
+    if (state.readerMode === "rewrite") {
+      bodyLayout = rwPdf && rwPdf.driveId
+        ? `<div class="reader-content-grid mode-pdf">${rewritePdfHtml}</div>`
+        : `<div class="reader-content-grid mode-summary">${tocHtml}${rewriteFallbackHtml}</div>`;
     } else if (state.readerMode === "pdf") {
       bodyLayout = `<div class="reader-content-grid mode-pdf">${pdfHtml}</div>`;
-    } else if (state.readerMode === "split") {
-      bodyLayout = `<div class="reader-content-grid mode-split">${articleHtml}${pdfHtml}</div>`;
     } else {
       bodyLayout = `<div id="lesson-quiz-slot"></div>`;
     }
@@ -3957,14 +4061,11 @@
 
         <div class="reader-controls-bar">
           <div class="segmented-control" role="tablist" aria-label="Chế độ đọc tài liệu">
-            <button type="button" class="seg-btn ${state.readerMode === "summary" ? "active" : ""}" data-mode="summary">
-              📖 Tóm tắt
+            <button type="button" class="seg-btn ${state.readerMode === "rewrite" ? "active" : ""}" data-mode="rewrite">
+              ✨ Trình bày lại
             </button>
             <button type="button" class="seg-btn ${state.readerMode === "pdf" ? "active" : ""}" data-mode="pdf">
               📑 PDF gốc
-            </button>
-            <button type="button" class="seg-btn ${state.readerMode === "split" ? "active" : ""}" data-mode="split">
-              ◫ Chia đôi
             </button>
             <button type="button" class="seg-btn ${state.readerMode === "quiz" ? "active" : ""}" data-mode="quiz">
               📝 Trắc nghiệm (${lessonQuiz.length})
@@ -3976,7 +4077,7 @@
 
           <div class="reader-actions-right">
             ${
-              state.readerMode === "summary" || state.readerMode === "split"
+              state.readerMode === "rewrite" && !(rwPdf && rwPdf.driveId)
                 ? `
                 <button type="button" class="action-btn" id="font-dec-btn" title="Giảm cỡ chữ">A−</button>
                 <button type="button" class="action-btn" id="font-inc-btn" title="Tăng cỡ chữ">A+</button>
@@ -4022,6 +4123,14 @@
         if (mode === "quiz") navigate(`#lesson/${lesson.id}/quiz`);
         else if (mode === "retry") navigate(`#lesson/${lesson.id}/retry`);
         else renderLesson(root, lessonId);
+      });
+    });
+
+    root.querySelectorAll(".lesson-figure img").forEach((imgEl) => {
+      imgEl.addEventListener("click", () => {
+        const fig = imgEl.closest(".lesson-figure");
+        const capEl = fig ? fig.querySelector("figcaption") : null;
+        openImgLightbox(imgEl.src, capEl ? capEl.textContent : imgEl.alt);
       });
     });
 
@@ -6407,6 +6516,14 @@
     }
   });
 
+  const imgLightboxCloseBtn = document.getElementById("img-lightbox-close");
+  if (imgLightboxCloseBtn) imgLightboxCloseBtn.addEventListener("click", closeImgLightbox);
+  if (imgLightbox) {
+    imgLightbox.addEventListener("click", (e) => {
+      if (e.target === imgLightbox) closeImgLightbox();
+    });
+  }
+
   document.addEventListener("keydown", (e) => {
     if (!state.authSession) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -6421,6 +6538,7 @@
       closeSyncModal();
       closeAdminModal();
       closeYearMenu();
+      closeImgLightbox();
     }
   });
 
