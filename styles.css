@@ -4729,15 +4729,9 @@ label {
     width: 100%;
     justify-content: flex-start;
     gap: 6px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
     padding-bottom: 2px;
-  }
-
-  .topbar-nav::-webkit-scrollbar {
-    display: none;
   }
 
   .topbar-nav > * {
@@ -4749,24 +4743,88 @@ label {
   .nav-pill-admin,
   .nav-pill-sync,
   .nav-link.nav-btn {
-    padding: 7px 11px;
-    font-size: 12px;
-    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    min-height: 34px;
+    white-space: nowrap;
   }
 
   .avatar-btn {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
   }
 
   .nav-year-menu {
     position: fixed;
-    top: 102px;
+    top: 106px;
     left: 12px;
     right: 12px;
     width: auto;
     min-width: 0;
     z-index: 250;
+  }
+
+  /* Module Hero & Stats (2x2 grid so "Đã học" never overflows) */
+  .module-hero {
+    padding: 18px 15px;
+    gap: 14px;
+    border-radius: 20px;
+    margin-bottom: 18px;
+  }
+
+  .module-hero-left {
+    width: 100%;
+    gap: 12px;
+    align-items: flex-start;
+  }
+
+  .module-hero-icon {
+    width: 50px;
+    height: 50px;
+    padding: 9px;
+    border-radius: 14px;
+  }
+
+  .module-hero h1 {
+    font-size: 21px;
+  }
+
+  .module-hero p {
+    font-size: 13px;
+  }
+
+  .module-hero-stats {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .stat-chip {
+    min-width: 0;
+    width: 100%;
+    padding: 10px 8px;
+    border-radius: 12px;
+  }
+
+  .stat-chip strong {
+    font-size: 18px;
+  }
+
+  .stat-chip span {
+    font-size: 11px;
+  }
+
+  .hohap-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .hohap-toolbar .inline-search-box {
+    max-width: 100% !important;
+    width: 100%;
   }
 
   /* Main container & Home cards */
@@ -5046,6 +5104,27 @@ label {
 
   .admin-create-grid {
     grid-template-columns: 1fr !important;
+  }
+
+  .admin-pass-row {
+    flex-wrap: wrap;
+  }
+
+  .admin-pass-row .sync-input {
+    max-width: 100% !important;
+    min-width: 0;
+    flex: 1 1 180px;
+  }
+
+  .admin-modal-card {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .admin-modal-body {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .admin-user-top {
