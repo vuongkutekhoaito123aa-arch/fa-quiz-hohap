@@ -76,9 +76,19 @@
         lastSyncAt: res.updated_at || new Date().toISOString()
       };
       saveSession(sess);
-      return { ok: true, session: sess, data: res.data || {}, updatedAt: res.updated_at };
+      return {
+        ok: true,
+        session: sess,
+        data: res.data || {},
+        updatedAt: res.updated_at,
+        serverNow: res.server_now || null
+      };
     }
-    return { ok: false, error: (res && res.error) || "Đăng nhập thất bại." };
+    return {
+      ok: false,
+      expired: Boolean(res && res.expired),
+      error: (res && res.error) || "Đăng nhập thất bại."
+    };
   }
 
   async function me(token) {
@@ -91,9 +101,19 @@
         lastSyncAt: res.updated_at || new Date().toISOString()
       };
       saveSession(sess);
-      return { ok: true, session: sess, data: res.data || {}, updatedAt: res.updated_at };
+      return {
+        ok: true,
+        session: sess,
+        data: res.data || {},
+        updatedAt: res.updated_at,
+        serverNow: res.server_now || null
+      };
     }
-    return { ok: false, error: (res && res.error) || "Phiên đăng nhập đã hết hạn." };
+    return {
+      ok: false,
+      expired: Boolean(res && res.expired),
+      error: (res && res.error) || "Phiên đăng nhập đã hết hạn."
+    };
   }
 
   async function logout(token) {
@@ -132,14 +152,23 @@
     return callRpc("fa_admin_list_users", { p_token: token });
   }
 
-  async function adminCreateUser(token, username, displayName, password, role, note) {
+  async function adminCreateUser(token, username, displayName, password, role, note, expiresAt) {
     return callRpc("fa_admin_create_user", {
       p_token: token,
       p_username: String(username || "").trim().toLowerCase(),
       p_display_name: String(displayName || "").trim(),
       p_password: String(password || ""),
       p_role: role || "student",
-      p_note: String(note || "").trim()
+      p_note: String(note || "").trim(),
+      p_expires_at: expiresAt || null
+    });
+  }
+
+  async function adminSetExpiry(token, targetId, expiresAt) {
+    return callRpc("fa_admin_set_expiry", {
+      p_token: token,
+      p_target_id: targetId,
+      p_expires_at: expiresAt || null
     });
   }
 
@@ -176,6 +205,7 @@
     changeOwnPassword,
     adminListUsers,
     adminCreateUser,
+    adminSetExpiry,
     adminResetPassword,
     adminToggleActive,
     adminDeleteUser

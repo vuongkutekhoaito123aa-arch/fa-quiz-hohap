@@ -199,7 +199,8 @@
     // Map uid -> { count: number, lastPicked: number, updatedAt: number }
     wrongBank: {},
     mixHistory: [],
-    authSession: null, // { token, user: { id, username, display_name, role }, lastSyncAt }
+    authSession: null, // { token, user: { id, username, display_name, role, expires_at }, lastSyncAt }
+    serverClockOffsetMs: 0,
     syncStatus: "idle", // "idle" | "syncing" | "online" | "error"
     syncDirty: false,
     adminState: {
@@ -207,13 +208,133 @@
       loading: false,
       query: "",
       resetTargetId: null,
+      expiryTargetId: null,
       confirmDeleteId: null,
-      lastCreatedCred: null // { username, displayName, password, role, actionLabel }
+      lastCreatedCred: null // { username, displayName, password, role, expiryLabel, actionLabel }
     },
     quizSessions: {},
     mixExamByModule: createModuleMap(() => createMixExamState())
   };
   let mixTimerInterval = null;
+  let expiryTickerInterval = null;
+  let expiryRevokeTriggered = false;
+
+  function syncServerClock(serverNowIso) {
+    if (!serverNowIso) return;
+    const srvMs = Date.parse(serverNowIso);
+    if (!Number.isNaN(srvMs)) {
+      state.serverClockOffsetMs = srvMs - Date.now();
+    }
+  }
+
+  function getServerNowMs() {
+    return Date.now() + (state.serverClockOffsetMs || 0);
+  }
+
+  function computeExpiryState(expiresAtIso, isAdminRole) {
+    if (isAdminRole) {
+      return { status: "permanent", pillCls: "is-permanent", label: "∞ Vĩnh viễn (Admin)", detail: "Tài khoản quản trị không giới hạn thời gian" };
+    }
+    if (!expiresAtIso) {
+      return { status: "permanent", pillCls: "is-permanent", label: "∞ Vĩnh viễn", detail: "Không giới hạn thời gian sử dụng" };
+    }
+    const expMs = Date.parse(expiresAtIso);
+    if (Number.isNaN(expMs)) {
+      return { status: "permanent", pillCls: "is-permanent", label: "∞ Vĩnh viễn", detail: "" };
+    }
+    const diffMs = expMs - getServerNowMs();
+    const expDateStr = formatDateTime(expMs);
+    if (diffMs <= 0) {
+      return {
+        status: "expired",
+        pillCls: "is-expired",
+        label: "⏰ Đã hết hạn",
+        detail: `Hết hạn lúc ${expDateStr} (tài khoản tạm vô hiệu hóa, dữ liệu vẫn giữ nguyên)`
+      };
+    }
+    const totalSec = Math.floor(diffMs / 1000);
+    const days = Math.floor(totalSec / 86400);
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const hms = `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    const shortText = days > 0 ? `⏳ Còn ${days} ngày ${hms}` : `⏳ Còn ${hms}`;
+    const isSoon = diffMs < 3 * 86400 * 1000;
+    return {
+      status: isSoon ? "soon" : "active",
+      pillCls: isSoon ? "is-soon" : "is-active",
+      label: shortText,
+      detail: `Hết hạn lúc ${expDateStr}`
+    };
+  }
+
+  function toDatetimeLocalValue(ms) {
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function stopExpiryTicker() {
+    if (expiryTickerInterval) {
+      clearInterval(expiryTickerInterval);
+      expiryTickerInterval = null;
+    }
+  }
+
+  function tickExpiryCountdowns() {
+    const sess = state.authSession;
+    if (sess && sess.user && sess.user.role !== "admin" && sess.user.expires_at) {
+      const expMs = Date.parse(sess.user.expires_at);
+      if (!Number.isNaN(expMs) && getServerNowMs() >= expMs && !expiryRevokeTriggered) {
+        expiryRevokeTriggered = true;
+        handleSessionRevoked(
+          "Tài khoản của bạn đã hết thời hạn sử dụng và tạm thời bị vô hiệu hóa (dữ liệu học tập vẫn được bảo lưu). Vui lòng liên hệ Quản trị viên để gia hạn."
+        );
+        return;
+      }
+    }
+    document.querySelectorAll("[data-expiry-countdown]").forEach((el) => {
+      const iso = el.getAttribute("data-expiry-countdown");
+      if (!iso) return;
+      const st = computeExpiryState(iso, false);
+      el.textContent = st.label;
+      el.classList.remove("is-active", "is-soon", "is-expired", "is-permanent");
+      el.classList.add(st.pillCls);
+    });
+  }
+
+  function startExpiryTicker() {
+    stopExpiryTicker();
+    expiryRevokeTriggered = false;
+    tickExpiryCountdowns();
+    expiryTickerInterval = setInterval(tickExpiryCountdowns, 1000);
+  }
+
+  function renderQuestionImagesHtml(imgs) {
+    if (!Array.isArray(imgs) || !imgs.length) return "";
+    return `
+      <div class="q-images-wrap">
+        ${imgs
+          .map(
+            (src, i) => `
+          <figure class="q-image-card">
+            <img src="${escapeHtml(src)}" loading="lazy" alt="Hình minh họa câu hỏi ${i + 1}" />
+            <figcaption>🔍 Hình ${imgs.length > 1 ? (i === 0 ? "A" : "B") : "minh họa"} (bấm để phóng to)</figcaption>
+          </figure>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+  }
+
+  document.addEventListener("click", (ev) => {
+    const imgEl = ev.target && ev.target.closest ? ev.target.closest(".q-image-card img") : null;
+    if (!imgEl) return;
+    const fig = imgEl.closest(".q-image-card");
+    const capEl = fig ? fig.querySelector("figcaption") : null;
+    openImgLightbox(imgEl.src, capEl ? capEl.textContent : imgEl.alt);
+  });
 
   function stopMixTimer() {
     if (mixTimerInterval) {
@@ -368,15 +489,16 @@
       q: item.q,
       opts: item.opts,
       ans: item.ans,
+      imgs: Array.isArray(item.imgs) ? item.imgs : [],
       source: item.source,
       exp: item.exp || "",
       quote: item.quote || "",
       ref: item.ref || "",
       refLid: item.refLid || lessonId,
-      cs: typeof item.cs === "number" ? item.cs : 0,
-      tag: item.tag || "core",
-      ds: typeof item.ds === "number" ? item.ds : 25,
-      diff: item.diff || "medium"
+      cs: typeof item.cs === "number" ? item.cs : item.isClinical ? 70 : 0,
+      tag: item.tag || (item.isClinical ? "clinical" : "core"),
+      ds: typeof item.ds === "number" ? item.ds : item.difficulty === "hard" ? 65 : item.difficulty === "easy" ? 15 : 35,
+      diff: item.diff || item.difficulty || "medium"
     }));
   }
 
@@ -2933,6 +3055,7 @@
                   <span class="q-source-tag">${isSubmitted ? `Nguồn: ${escapeHtml(item.source)}` : "🔒 Đáp án đang ẩn"}</span>
                 </div>
                 <div class="q-text">${escapeHtml(item.q)}</div>
+                ${renderQuestionImagesHtml(item.imgs)}
                 <div class="q-options">${optsHtml}</div>
                 <div class="q-explain-slot" data-mix-exp-slot="${item.uid}">${explainSlotHtml}</div>
               </article>
@@ -4501,6 +4624,7 @@
                   <span class="q-source-tag">Nguồn: ${escapeHtml(item.source)}</span>
                 </div>
                 <div class="q-text">${escapeHtml(item.q)}</div>
+                ${renderQuestionImagesHtml(item.imgs)}
                 <div class="q-options">${optsHtml}</div>
                 <div class="q-explain-slot" data-explain-slot="${item.uid}">${explainHtml}</div>
               </article>
@@ -5613,6 +5737,7 @@
   function handleSessionRevoked(msg) {
     clearTimeout(cloudPushTimer);
     cloudPushTimer = null;
+    stopExpiryTicker();
     if (AUTH) AUTH.saveSession(null);
     state.authSession = null;
     state.syncStatus = "idle";
@@ -5663,7 +5788,8 @@
     }, 800);
   }
 
-  function completeAuthenticatedBoot(session, cloudData) {
+  function completeAuthenticatedBoot(session, cloudData, serverNow) {
+    if (serverNow) syncServerClock(serverNow);
     state.authSession = session;
     state.syncStatus = "online";
     state.syncDirty = false;
@@ -5671,6 +5797,7 @@
     updateSyncTopbar();
     updateTopBadges();
     hideAuthGate();
+    startExpiryTicker();
     render();
   }
 
@@ -5678,6 +5805,7 @@
     const token = state.authSession && state.authSession.token;
     clearTimeout(cloudPushTimer);
     cloudPushTimer = null;
+    stopExpiryTicker();
     if (state.syncDirty && token && AUTH) {
       try {
         await AUTH.saveData(token, buildSyncPayload(), false);
@@ -5711,7 +5839,7 @@
     try {
       const res = await AUTH.me(saved.token);
       if (res && res.ok && res.session) {
-        completeAuthenticatedBoot(res.session, res.data);
+        completeAuthenticatedBoot(res.session, res.data, res.serverNow);
       } else {
         AUTH.saveSession(null);
         clearLocalStudyState();
@@ -5761,7 +5889,7 @@
           authSubmitBtn.disabled = false;
           authSubmitBtn.textContent = "🔐 Đăng nhập vào học ngay";
         }
-        completeAuthenticatedBoot(res.session, res.data);
+        completeAuthenticatedBoot(res.session, res.data, res.serverNow);
         showToast(
           res.session.user.role === "admin"
             ? `Xin chào Quản trị viên ${res.session.user.display_name}!`
@@ -5847,6 +5975,17 @@
         : `<div class="sync-error-box">⚠️ ${escapeHtml(pwdFeedback.msg)}</div>`
       : "";
 
+    const expState = computeExpiryState(u.expires_at, isAdmin);
+    const expiryBannerHtml = `
+      <div class="sync-expiry-banner ${expState.pillCls}">
+        <div>
+          <div style="font-size:13px; font-weight:800; color:var(--text);">⏱ Thời hạn sử dụng tài khoản</div>
+          <div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">${escapeHtml(expState.detail)}</div>
+        </div>
+        <span class="expiry-pill ${expState.pillCls}" ${!isAdmin && u.expires_at ? `data-expiry-countdown="${escapeHtml(u.expires_at)}"` : ""}>${escapeHtml(expState.label)}</span>
+      </div>
+    `;
+
     syncModalBody.innerHTML = `
       <div class="sync-account-card">
         <div>
@@ -5857,6 +5996,7 @@
         </div>
         <span class="admin-role-pill ${isAdmin ? "is-admin" : "is-student"}">${isAdmin ? "👑 Quản trị viên" : "🎓 Học viên"}</span>
       </div>
+      ${expiryBannerHtml}
 
       <div class="sync-stats-row">
         <div class="sync-stat-box">
@@ -5911,6 +6051,10 @@
         try {
           const pulled = await AUTH.me(state.authSession.token);
           if (pulled && pulled.ok) {
+            if (pulled.serverNow) syncServerClock(pulled.serverNow);
+            if (pulled.session && pulled.session.user) {
+              state.authSession.user = pulled.session.user;
+            }
             applyCloudData(pulled.data, "merge");
           } else if (pulled && pulled.error) {
             handleSessionRevoked(pulled.error);
@@ -6003,6 +6147,7 @@
     }
     if (!adminModal || !adminModalBody) return;
     state.adminState.resetTargetId = null;
+    state.adminState.expiryTargetId = null;
     state.adminState.confirmDeleteId = null;
     adminModal.classList.remove("hidden");
     await refreshAdminUsers();
@@ -6016,6 +6161,7 @@
       const res = await AUTH.adminListUsers(state.authSession.token);
       state.adminState.loading = false;
       if (res && res.ok) {
+        if (res.server_now) syncServerClock(res.server_now);
         state.adminState.users = Array.isArray(res.users) ? res.users : [];
         renderAdminModalBody(errorMsg);
       } else {
@@ -6031,9 +6177,11 @@
     if (!adminModalBody || !state.authSession) return;
     const adm = state.adminState;
     const selfId = state.authSession.user.id;
+    const totalLessonsAll = getAllLessonsAllModules().length;
     const totalUsers = adm.users.length;
-    const activeCount = adm.users.filter((u) => u.is_active).length;
-    const lockedCount = totalUsers - activeCount;
+    const expiredCount = adm.users.filter((u) => computeExpiryState(u.expires_at, u.role === "admin").status === "expired").length;
+    const activeCount = adm.users.filter((u) => u.is_active && computeExpiryState(u.expires_at, u.role === "admin").status !== "expired").length;
+    const lockedCount = adm.users.filter((u) => !u.is_active).length;
     const q = (adm.query || "").trim().toLowerCase();
 
     const filtered = adm.users.filter((u) => {
@@ -6054,6 +6202,7 @@
             <div>🌐 Link web: <code>${escapeHtml(siteUrl)}</code></div>
             <div>👤 Tên đăng nhập: <strong>${escapeHtml(adm.lastCreatedCred.username)}</strong> (${escapeHtml(adm.lastCreatedCred.displayName)})</div>
             <div>🔑 Mật khẩu: <strong>${escapeHtml(adm.lastCreatedCred.password)}</strong></div>
+            ${adm.lastCreatedCred.expiryLabel ? `<div>⏱ Thời hạn: <strong>${escapeHtml(adm.lastCreatedCred.expiryLabel)}</strong></div>` : ""}
           </div>
           <div class="sync-actions-row">
             <button type="button" class="action-btn is-primary" id="admin-copy-cred-btn">📋 Copy thông tin gửi Zalo</button>
@@ -6071,25 +6220,35 @@
             .map((u) => {
               const isSelf = u.id === selfId;
               const isAdminRow = u.role === "admin";
+              const expSt = computeExpiryState(u.expires_at, isAdminRow);
+              const isExpiredRow = expSt.status === "expired";
               const lastLogin = u.last_login_at
                 ? formatDateTime(new Date(u.last_login_at).getTime())
                 : "Chưa đăng nhập";
               const isResetOpen = adm.resetTargetId === u.id;
+              const isExpiryOpen = adm.expiryTargetId === u.id && !isAdminRow;
               const isDelConfirm = adm.confirmDeleteId === u.id;
+              const defaultCustomVal = toDatetimeLocalValue(
+                u.expires_at && Date.parse(u.expires_at) > getServerNowMs()
+                  ? Date.parse(u.expires_at)
+                  : getServerNowMs() + 30 * 86400 * 1000
+              );
 
               return `
-                <div class="admin-user-row ${u.is_active ? "" : "is-locked"}">
+                <div class="admin-user-row ${!u.is_active ? "is-locked" : isExpiredRow ? "is-expired-row" : ""}">
                   <div class="admin-user-top">
                     <div>
                       <div class="admin-user-name">
                         <span>${escapeHtml(u.display_name)}</span>
                         <code style="font-size:12px; color:#475569;">@${escapeHtml(u.username)}</code>
                         <span class="admin-role-pill ${isAdminRow ? "is-admin" : "is-student"}">${isAdminRow ? "👑 Admin" : "🎓 Học viên"}</span>
+                        <span class="expiry-pill ${expSt.pillCls}" title="${escapeHtml(expSt.detail)}" ${!isAdminRow && u.expires_at ? `data-expiry-countdown="${escapeHtml(u.expires_at)}"` : ""}>${escapeHtml(expSt.label)}</span>
                         ${!u.is_active ? `<span class="admin-role-pill is-locked">🔒 Đã khóa</span>` : ""}
                         ${isSelf ? `<span class="done-badge">Bạn</span>` : ""}
                       </div>
                       <div class="admin-user-meta">
-                        📘 ${u.completed_count || 0}/32 bài • 🔁 ${u.wrong_count || 0} câu sai • 📊 ${u.history_count || 0} đề thi • 🕒 ${escapeHtml(lastLogin)}
+                        📘 ${u.completed_count || 0}/${totalLessonsAll} bài • 🔁 ${u.wrong_count || 0} câu sai • 📊 ${u.history_count || 0} đề thi • 🕒 ${escapeHtml(lastLogin)}
+                        ${!isAdminRow && u.expires_at ? ` • 📅 ${escapeHtml(expSt.detail)}` : ""}
                         ${u.note ? ` • 📝 ${escapeHtml(u.note)}` : ""}
                       </div>
                     </div>
@@ -6097,6 +6256,7 @@
                       ${
                         !isSelf
                           ? `
+                            ${!isAdminRow ? `<button type="button" class="action-btn ${isExpiryOpen ? "is-primary" : ""}" data-adm-expiry="${u.id}" style="padding:6px 10px; font-size:12.5px;">⏱ Thời hạn</button>` : ""}
                             <button type="button" class="action-btn" data-adm-reset="${u.id}" style="padding:6px 10px; font-size:12.5px;">🔑 Đặt lại MK</button>
                             <button type="button" class="action-btn" data-adm-toggle="${u.id}" data-adm-next="${u.is_active ? "0" : "1"}" style="padding:6px 10px; font-size:12.5px;">
                               ${u.is_active ? "🔒 Khóa" : "🔓 Mở khóa"}
@@ -6108,10 +6268,36 @@
                                 : `<button type="button" class="action-btn" data-adm-del="${u.id}" style="padding:6px 10px; font-size:12.5px; color:#b91c1c;">🗑️ Xóa</button>`
                             }
                           `
-                          : `<span style="font-size:12px; color:var(--text-muted); font-weight:700;">Tài khoản hiện tại</span>`
+                          : `<span style="font-size:12px; color:var(--text-muted); font-weight:700;">Tài khoản hiện tại (Vĩnh viễn)</span>`
                       }
                     </div>
                   </div>
+                  ${
+                    isExpiryOpen
+                      ? `
+                        <div class="admin-inline-expiry" data-adm-expiry-box="${u.id}">
+                          <div style="font-size:12.5px; font-weight:700; color:#334155;">
+                            ⏱ Cài đặt / Gia hạn thời gian sử dụng cho <strong>@${escapeHtml(u.username)}</strong> (hết giờ tài khoản tự vô hiệu hóa, không bị xóa dữ liệu):
+                          </div>
+                          <div class="admin-expiry-presets">
+                            <button type="button" class="action-btn" data-adm-exp-preset="${u.id}" data-days="7">+7 ngày</button>
+                            <button type="button" class="action-btn is-primary" data-adm-exp-preset="${u.id}" data-days="30">+1 tháng (30 ngày)</button>
+                            <button type="button" class="action-btn" data-adm-exp-preset="${u.id}" data-days="90">+3 tháng</button>
+                            <button type="button" class="action-btn" data-adm-exp-preset="${u.id}" data-days="180">+6 tháng</button>
+                            <button type="button" class="action-btn" data-adm-exp-preset="${u.id}" data-days="365">+1 năm</button>
+                            <button type="button" class="action-btn" data-adm-exp-preset="${u.id}" data-days="permanent">∞ Vĩnh viễn</button>
+                            <button type="button" class="action-btn" data-adm-exp-preset="${u.id}" data-days="expire_now" style="color:#b91c1c;">⏹ Hết hạn ngay</button>
+                          </div>
+                          <form class="admin-expiry-custom-row" data-adm-exp-form="${u.id}">
+                            <label style="font-size:12px; font-weight:700; color:#475569;">Hoặc chọn ngày giờ cụ thể:</label>
+                            <input type="datetime-local" class="sync-input" name="custom_exp" value="${escapeHtml(defaultCustomVal)}" required />
+                            <button type="submit" class="action-btn is-primary" style="padding:6px 12px; font-size:12.5px;">💾 Lưu mốc này</button>
+                            <button type="button" class="action-btn" data-adm-exp-cancel="1" style="padding:6px 10px; font-size:12.5px;">Đóng</button>
+                          </form>
+                        </div>
+                      `
+                      : ""
+                  }
                   ${
                     isResetOpen
                       ? `
@@ -6128,6 +6314,8 @@
               `;
             })
             .join("");
+
+    const defaultNewCustomDate = toDatetimeLocalValue(getServerNowMs() + 30 * 86400 * 1000);
 
     adminModalBody.innerHTML = `
       ${errorMsg ? `<div class="sync-error-box">⚠️ ${escapeHtml(errorMsg)}</div>` : ""}
@@ -6165,6 +6353,21 @@
                 <input type="text" id="adm-new-note" class="sync-input" placeholder="Ghi chú (vd: Lớp Y2A)" maxlength="120" />
               </div>
             </div>
+            <div class="sync-field" style="grid-column: 1 / -1;">
+              <label for="adm-new-duration">⏱ Thời hạn sử dụng (đếm ngược tự động — Admin luôn dùng vĩnh viễn)</label>
+              <div class="admin-pass-row" style="flex-wrap:wrap;">
+                <select id="adm-new-duration" class="sync-input" style="max-width:260px;">
+                  <option value="30" selected>⏳ 1 tháng (30 ngày)</option>
+                  <option value="7">⏳ 7 ngày</option>
+                  <option value="90">⏳ 3 tháng (90 ngày)</option>
+                  <option value="180">⏳ 6 tháng (180 ngày)</option>
+                  <option value="365">⏳ 1 năm (365 ngày)</option>
+                  <option value="permanent">∞ Vĩnh viễn (không giới hạn)</option>
+                  <option value="custom">📅 Chọn ngày &amp; giờ cụ thể...</option>
+                </select>
+                <input type="datetime-local" id="adm-new-custom-exp" class="sync-input hidden" style="max-width:230px;" value="${escapeHtml(defaultNewCustomDate)}" />
+              </div>
+            </div>
           </div>
           <div>
             <button type="submit" class="sync-submit-btn" id="adm-create-submit-btn" style="max-width:280px;">
@@ -6176,7 +6379,7 @@
 
       <section class="admin-section">
         <div class="admin-section-head">
-          <h3>👥 Danh sách tài khoản (${totalUsers} tài khoản • ${activeCount} hoạt động${lockedCount > 0 ? ` • ${lockedCount} đã khóa` : ""})</h3>
+          <h3>👥 Danh sách tài khoản (${totalUsers} tài khoản • ${activeCount} hoạt động${expiredCount > 0 ? ` • ${expiredCount} hết hạn` : ""}${lockedCount > 0 ? ` • ${lockedCount} đã khóa` : ""})</h3>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <input type="text" id="adm-search-users" class="sync-input" style="max-width:220px; padding:7px 12px; font-size:13px;" placeholder="Tìm tên, username..." value="${escapeHtml(adm.query || "")}" />
             <button type="button" class="action-btn" id="adm-refresh-btn" style="padding:7px 12px; font-size:13px;">🔄 Tải lại</button>
@@ -6191,7 +6394,7 @@
     if (copyCredBtn && adm.lastCreatedCred) {
       copyCredBtn.addEventListener("click", async () => {
         const c = adm.lastCreatedCred;
-        const text = `Thông tin đăng nhập Web Trắc Nghiệm:\n- Link web: ${siteUrl}\n- Tên đăng nhập: ${c.username}\n- Mật khẩu: ${c.password}`;
+        const text = `Thông tin đăng nhập Web Trắc Nghiệm:\n- Link web: ${siteUrl}\n- Tên đăng nhập: ${c.username}\n- Mật khẩu: ${c.password}${c.expiryLabel ? `\n- Thời hạn: ${c.expiryLabel}` : ""}`;
         try {
           await navigator.clipboard.writeText(text);
           showToast("Đã copy thông tin tài khoản! Bạn có thể dán gửi qua Zalo ngay.");
@@ -6207,6 +6410,24 @@
         renderAdminModalBody();
       });
     }
+
+    // Bind role & duration selector interaction (Admin is always permanent)
+    const roleSel = document.getElementById("adm-new-role");
+    const durSel = document.getElementById("adm-new-duration");
+    const customExpInp = document.getElementById("adm-new-custom-exp");
+    function syncDurationUi() {
+      if (!roleSel || !durSel || !customExpInp) return;
+      if (roleSel.value === "admin") {
+        durSel.value = "permanent";
+        durSel.disabled = true;
+        customExpInp.classList.add("hidden");
+      } else {
+        durSel.disabled = false;
+        customExpInp.classList.toggle("hidden", durSel.value !== "custom");
+      }
+    }
+    if (roleSel) roleSel.addEventListener("change", syncDurationUi);
+    if (durSel) durSel.addEventListener("change", syncDurationUi);
 
     // Bind generate password button
     const genBtn = document.getElementById("adm-gen-pwd-btn");
@@ -6227,20 +6448,42 @@
         const pVal = document.getElementById("adm-new-password").value;
         const rVal = document.getElementById("adm-new-role").value;
         const nVal = document.getElementById("adm-new-note").value.trim();
+        const durVal = durSel ? durSel.value : "30";
+        let expiresAtIso = null;
+        let expiryLabel = "Vĩnh viễn";
+        if (rVal === "admin") {
+          expiresAtIso = null;
+          expiryLabel = "Vĩnh viễn (Admin)";
+        } else if (durVal === "custom") {
+          const parsed = customExpInp && customExpInp.value ? new Date(customExpInp.value).getTime() : NaN;
+          if (Number.isNaN(parsed) || parsed <= getServerNowMs()) {
+            renderAdminModalBody("Vui lòng chọn thời điểm hết hạn lớn hơn thời điểm hiện tại.");
+            return;
+          }
+          expiresAtIso = new Date(parsed).toISOString();
+          expiryLabel = `Đến ${formatDateTime(parsed)}`;
+        } else if (durVal !== "permanent") {
+          const daysNum = Number(durVal);
+          const expMs = getServerNowMs() + daysNum * 86400 * 1000;
+          expiresAtIso = new Date(expMs).toISOString();
+          expiryLabel = `${daysNum} ngày (hết hạn lúc ${formatDateTime(expMs)})`;
+        }
+
         const subBtn = document.getElementById("adm-create-submit-btn");
         subBtn.disabled = true;
         subBtn.textContent = "⏳ Đang tạo tài khoản...";
         try {
-          const res = await AUTH.adminCreateUser(state.authSession.token, uVal, dVal, pVal, rVal, nVal);
+          const res = await AUTH.adminCreateUser(state.authSession.token, uVal, dVal, pVal, rVal, nVal, expiresAtIso);
           if (res && res.ok) {
             adm.lastCreatedCred = {
               username: uVal,
               displayName: dVal,
               password: pVal,
               role: rVal,
+              expiryLabel,
               actionLabel: `Đã tạo tài khoản “${dVal}” (@${uVal}) thành công!`
             };
-            showToast(`Đã tạo tài khoản @${uVal} thành công!`);
+            showToast(`Đã tạo tài khoản @${uVal} (${expiryLabel})!`);
             await refreshAdminUsers();
           } else {
             renderAdminModalBody((res && res.error) || "Không thể tạo tài khoản.");
@@ -6268,11 +6511,89 @@
     const refBtn = document.getElementById("adm-refresh-btn");
     if (refBtn) refBtn.addEventListener("click", () => refreshAdminUsers());
 
+    // Bind expiry editor toggle & actions
+    adminModalBody.querySelectorAll("[data-adm-expiry]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-adm-expiry");
+        adm.expiryTargetId = adm.expiryTargetId === id ? null : id;
+        adm.resetTargetId = null;
+        adm.confirmDeleteId = null;
+        renderAdminModalBody();
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-exp-cancel]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        adm.expiryTargetId = null;
+        renderAdminModalBody();
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-exp-preset]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tid = btn.getAttribute("data-adm-exp-preset");
+        const mode = btn.getAttribute("data-days");
+        let expIso = null;
+        let toastMsg = "Đã chuyển tài khoản sang sử dụng vĩnh viễn.";
+        if (mode === "expire_now") {
+          expIso = new Date(getServerNowMs() - 1000).toISOString();
+          toastMsg = "Đã vô hiệu hóa (hết hạn) tài khoản — dữ liệu học tập vẫn được giữ nguyên.";
+        } else if (mode !== "permanent") {
+          const days = Number(mode);
+          const expMs = getServerNowMs() + days * 86400 * 1000;
+          expIso = new Date(expMs).toISOString();
+          toastMsg = `Đã cài đặt thời hạn ${days} ngày (đến ${formatDateTime(expMs)})!`;
+        }
+        btn.disabled = true;
+        try {
+          const res = await AUTH.adminSetExpiry(state.authSession.token, tid, expIso);
+          if (res && res.ok) {
+            if (res.server_now) syncServerClock(res.server_now);
+            adm.expiryTargetId = null;
+            showToast(toastMsg);
+            await refreshAdminUsers();
+          } else {
+            renderAdminModalBody((res && res.error) || "Không thể cập nhật thời hạn.");
+          }
+        } catch (err) {
+          renderAdminModalBody(err && err.message ? err.message : "Lỗi kết nối.");
+        }
+      });
+    });
+
+    adminModalBody.querySelectorAll("[data-adm-exp-form]").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const tid = form.getAttribute("data-adm-exp-form");
+        const val = form.querySelector('input[name="custom_exp"]').value;
+        const parsed = val ? new Date(val).getTime() : NaN;
+        if (Number.isNaN(parsed)) {
+          renderAdminModalBody("Thời gian không hợp lệ.");
+          return;
+        }
+        const expIso = new Date(parsed).toISOString();
+        try {
+          const res = await AUTH.adminSetExpiry(state.authSession.token, tid, expIso);
+          if (res && res.ok) {
+            if (res.server_now) syncServerClock(res.server_now);
+            adm.expiryTargetId = null;
+            showToast(`Đã cập nhật mốc hết hạn: ${formatDateTime(parsed)}!`);
+            await refreshAdminUsers();
+          } else {
+            renderAdminModalBody((res && res.error) || "Không thể cập nhật thời hạn.");
+          }
+        } catch (err) {
+          renderAdminModalBody(err && err.message ? err.message : "Lỗi kết nối.");
+        }
+      });
+    });
+
     // Bind row actions
     adminModalBody.querySelectorAll("[data-adm-reset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-adm-reset");
         adm.resetTargetId = adm.resetTargetId === id ? null : id;
+        adm.expiryTargetId = null;
         adm.confirmDeleteId = null;
         renderAdminModalBody();
       });
