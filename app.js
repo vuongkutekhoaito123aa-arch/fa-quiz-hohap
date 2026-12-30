@@ -110,9 +110,35 @@
       defaultFilterPlaceholder: "Lọc theo tên bài, phôi thai, tử cung, buồng trứng, kinh nguyệt...",
       leakSubtitle:
         "Khu vực <strong>Làm đề leak</strong> dành riêng cho <strong>Module Sinh Dục – Sinh Sản</strong>. Khi bổ sung các file đề leak / Pretest của môn Sinh Dục – Sinh Sản, toàn bộ câu hỏi chuẩn hóa A–B–C–D sẽ tự động sẵn sàng tại đây."
+    },
+    dichte: {
+      id: "dichte",
+      year: 3,
+      name: "Dịch tễ – XSTK",
+      fullName: "Dịch tễ học – Xác suất Thống kê",
+      school: "Y THÁI BÌNH",
+      eyebrow: "NĂM 3 • Y THÁI BÌNH • DỊCH TỄ – XSTK • TRỘN ĐỀ THI THỬ",
+      cardColor: "#C85A17",
+      heroStyle: "linear-gradient(135deg, #c2410c 0%, #9a3412 52%, #7c2d12 100%)",
+      icon: "stats",
+      hash: "#dichte",
+      mixHash: "#mix-exam-dichte",
+      clinicalExamId: "clinical-mix-dichte",
+      onlyMixExam: true,
+      data: window.DICHTE_DATA || { folders: [], lessons: [] },
+      quiz: window.DICHTE_QUIZ || {},
+      reviewSets: [],
+      leakQuiz: window.DICHTE_LEAK_QUIZ || [],
+      midtermIds: ["dt01", "dt02", "dt03", "dt04", "dt05"],
+      midtermLabel: "📘 XSTK Azota (Buổi 1–5)",
+      secondIds: ["dt06", "dt07"],
+      secondLabel: "🔥 Đề Leak (Ảnh & PDF)",
+      defaultFilterPlaceholder: "Tìm kiếm trong Trộn đề thi thử Dịch tễ – XSTK...",
+      leakSubtitle:
+        "Tổng hợp toàn bộ câu hỏi &amp; ghi chú trọng tâm từ <strong>PDF <code>Chp dịch tễ.pdf</code> và 8 ảnh phòng thi</strong> môn Dịch tễ – XSTK Y Dược Thái Bình, chuẩn hóa 4 đáp án A–B–C–D theo <code>/mcq-quiz-authoring</code> kèm lời giải chi tiết."
     }
   };
-  const MODULE_ORDER = ["hohap", "tieuhoa", "noitiet", "sinhduc"];
+  const MODULE_ORDER = ["hohap", "tieuhoa", "noitiet", "sinhduc", "dichte"];
 
   function getModulesForYear(year) {
     return MODULE_ORDER.map((id) => MODULES[id]).filter((m) => m.year === Number(year));
@@ -1251,6 +1277,15 @@
         <ellipse cx="98" cy="70" rx="8" ry="6"/>
         <path d="M56 54c4 5 12 5 16 0"/>
       </svg>`,
+    stats: `
+      <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="24" y="24" width="80" height="80" rx="18"/>
+        <circle cx="46" cy="46" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="82" cy="46" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="64" cy="64" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="46" cy="82" r="5" fill="currentColor" stroke="none"/>
+        <circle cx="82" cy="82" r="5" fill="currentColor" stroke="none"/>
+      </svg>`,
     parasite: `
       <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
         <path d="M45 34c9-10 24-12 31-5 6 6 2 16-7 22-8 5-16 14-14 28 2 13 11 20 19 26 7 5 4 14-4 14-12 0-27-14-30-35-3-19 2-38 5-50Z"/>
@@ -1394,6 +1429,7 @@
   function getAllLessonsAllModules() {
     const out = [];
     MODULE_ORDER.forEach((mid) => {
+      if (MODULES[mid] && MODULES[mid].onlyMixExam) return;
       out.push(...getSortedModuleLessons(mid));
     });
     return out;
@@ -1556,12 +1592,15 @@
         const wrongMod = getWrongQuestionsForModule(mod.id).length;
         const doneCount = lessons.filter((l) => state.completed.has(l.id)).length;
 
-        let footerLabel = `${folders.length} thư mục • ${totalQuiz} câu Trắc nghiệm →`;
+        let footerLabel = mod.onlyMixExam
+          ? `${totalQuiz} câu Quiz • Trộn đề thi thử →`
+          : `${folders.length} thư mục • ${totalQuiz} câu Trắc nghiệm →`;
         if (wrongMod > 0) {
           footerLabel = `${totalQuiz} câu Quiz • 🔁 ${wrongMod} câu sai →`;
-        } else if (doneCount > 0) {
+        } else if (!mod.onlyMixExam && doneCount > 0) {
           footerLabel = `Đã học ${doneCount}/${lessons.length} • ${totalQuiz} câu Quiz →`;
         }
+        const badgeText = mod.onlyMixExam ? "Trộn đề & Đề Leak" : `${lessons.length} tài liệu + Quiz`;
 
         return `
           <article
@@ -1572,7 +1611,7 @@
             role="button"
             aria-label="${mod.name} — Năm ${mod.year} — ${mod.school}"
           >
-            <span class="card-badge-live"><span class="live-dot"></span>${lessons.length} tài liệu + Quiz</span>
+            <span class="card-badge-live"><span class="live-dot"></span>${badgeText}</span>
             <div class="subject-school">${mod.school}</div>
             <h2 class="subject-title">${mod.name}</h2>
             <div class="subject-icon" aria-hidden="true">${ICONS[mod.icon] || ICONS.lungs}</div>
@@ -1605,7 +1644,7 @@
     const activeTab = state.moduleTab[mod.id] || "folders";
     const queryStr = state.moduleQuery[mod.id] || "";
     const lessonsAll = mod.data.lessons || [];
-    const foldersAll = mod.data.folders || [];
+    const foldersAll = mod.onlyMixExam ? [] : (mod.data.folders || []);
     const totalLessons = lessonsAll.length;
     const totalFolders = foldersAll.length;
     const totalQuiz = getModuleQuizCount(mod.id);
@@ -1614,6 +1653,10 @@
     const examTabCount = mod.reviewSets.length > 0 ? mod.reviewSets.length : 1;
     const modHistCount = getModuleMixHistory(mod.id).length;
     const q = queryStr.trim().toLowerCase();
+
+    const heroDescHtml = mod.onlyMixExam
+      ? `Ngân hàng <strong>${totalQuiz.toLocaleString("vi-VN")} câu Trắc nghiệm chuẩn hóa</strong> (5 buổi Azota/Pretest + Đề Leak Ảnh &amp; PDF). Tạm thời mở mục <strong>Trộn đề thi thử</strong> &amp; <strong>Làm đề Leak</strong> — tài liệu lý thuyết sẽ được bổ sung sau.`
+      : `Tổng hợp <strong>${totalLessons} tài liệu Lý thuyết</strong> và <strong>${totalQuiz.toLocaleString("vi-VN")} câu Trắc nghiệm chuẩn hóa</strong>. Chọn sai sẽ tự động hiện <strong>giải thích + trích dẫn sách giáo trình</strong> và lưu vào mục <strong>Làm lại quiz sai</strong> ở mọi phân môn &amp; bài học.`;
 
     root.innerHTML = `
       <nav class="breadcrumb" aria-label="Breadcrumb">
@@ -1628,7 +1671,7 @@
           <div>
             <span class="module-eyebrow">${mod.eyebrow}</span>
             <h1>${escapeHtml(mod.fullName)}</h1>
-            <p>Tổng hợp <strong>${totalLessons} tài liệu Lý thuyết</strong> và <strong>${totalQuiz.toLocaleString("vi-VN")} câu Trắc nghiệm chuẩn hóa</strong>. Chọn sai sẽ tự động hiện <strong>giải thích + trích dẫn sách giáo trình</strong> và lưu vào mục <strong>Làm lại quiz sai</strong> ở mọi phân môn &amp; bài học.</p>
+            <p>${heroDescHtml}</p>
           </div>
         </div>
         <div class="module-hero-stats">
@@ -1645,8 +1688,8 @@
             <span>Quiz cần ôn lại</span>
           </div>
           <div class="stat-chip">
-            <strong>${doneCount}/${totalLessons}</strong>
-            <span>Đã học</span>
+            <strong>${mod.onlyMixExam ? (mod.leakQuiz || []).length : `${doneCount}/${totalLessons}`}</strong>
+            <span>${mod.onlyMixExam ? "Câu Đề Leak" : "Đã học"}</span>
           </div>
         </div>
       </section>
@@ -1656,9 +1699,13 @@
           <button type="button" class="seg-btn ${activeTab === "folders" ? "active" : ""}" data-tab="folders">
             📁 Thư mục con (${totalFolders + 1})
           </button>
-          <button type="button" class="seg-btn ${activeTab === "all" ? "active" : ""}" data-tab="all">
-            📄 Tất cả bài học (${totalLessons})
-          </button>
+          ${
+            !mod.onlyMixExam
+              ? `<button type="button" class="seg-btn ${activeTab === "all" ? "active" : ""}" data-tab="all">
+                  📄 Tất cả bài học (${totalLessons})
+                </button>`
+              : ""
+          }
           <button type="button" class="seg-btn ${activeTab === "exams" ? "active" : ""}" data-tab="exams">
             📝 Đề ôn tập (${examTabCount})
           </button>
