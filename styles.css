@@ -5188,3 +5188,392 @@ label {
     height: 64px;
   }
 }
+
+/* ==========================================================================
+   Theme Toggle Button & Focus Dark Mode (Comfortable Low-Glare Slate Palette)
+   ========================================================================== */
+.theme-toggle-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+  flex-shrink: 0;
+}
+
+.theme-toggle-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(91, 66, 243, 0.4);
+}
+
+@media (max-width: 768px) {
+  .theme-toggle-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+  }
+}
+
+html.dark-mode {
+  color-scheme: dark;
+  --bg: #0b1120;
+  --bg-subtle: #111a2e;
+  --surface: #162033;
+  --text: #e2e8f0;
+  --text-muted: #94a3b8;
+  --border: rgba(148, 163, 184, 0.2);
+  --brand-purple: #8b7bff;
+  --brand-lavender: #a599ff;
+  --pill-yellow-bg: rgba(250, 204, 21, 0.14);
+  --pill-yellow-text: #fde047;
+  --shadow-sm: 0 2px 12px rgba(2, 6, 23, 0.45);
+  --shadow-card: 0 12px 28px rgba(2, 6, 23, 0.55);
+  --shadow-card-hover: 0 20px 38px rgba(2, 6, 23, 0.7);
+}
+
+html.dark-mode body {
+  background-color: var(--bg);
+  color: var(--text);
+}
+
+/* Topbar & Navigation Pills */
+html.dark-mode .topbar {
+  background: rgba(11, 17, 32, 0.9);
+  border-bottom-color: var(--border);
+}
+
+html.dark-mode .brand-fa {
+  color: #a599ff;
+}
+
+html.dark-mode .brand-quiz {
+  color: #f1f5f9;
+}
+
+html.dark-mode .nav-pill-year,
+html.dark-mode .nav-link.nav-btn,
+html.dark-mode .avatar-btn,
+html.dark-mode .theme-toggle-btn {
+  background: #162033;
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+html.dark-mode .nav-pill-upgrade {
+  background: rgba(250, 204, 21, 0.14);
+  color: #fde047;
+  border: 1px solid rgba(250, 204, 21, 0.28);
+}
+
+html.dark-mode .nav-pill-sync {
+  background: #162033;
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+html.dark-mode .nav-pill-sync.is-connected {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.34);
+}
+
+html.dark-mode .nav-year-menu {
+  background: #162033;
+  border-color: rgba(148, 163, 184, 0.25);
+  box-shadow: 0 18px 40px rgba(2, 6, 23, 0.72);
+}
+
+html.dark-mode .nav-year-option {
+  color: #e2e8f0;
+}
+
+html.dark-mode .nav-year-option:hover {
+  background: #1e293b;
+}
+
+html.dark-mode .nav-year-option.is-active {
+  background: rgba(139, 123, 255, 0.18);
+  color: #c4b5fd;
+}
+
+/* Home & Module Cards */
+html.dark-mode .subject-card {
+  filter: saturate(0.86) brightness(0.92);
+  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.55);
+}
+
+html.dark-mode .home-empty-year-card {
+  background: #162033;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+/* Generic Surfaces & Cards */
+html.dark-mode .folder-card,
+html.dark-mode .lesson-card,
+html.dark-mode .exam-set-card,
+html.dark-mode .mix-section-card,
+html.dark-mode .mix-mode-card,
+html.dark-mode .mix-lesson-item,
+html.dark-mode .hist-attempt-card,
+html.dark-mode .hist-kpi-card,
+html.dark-mode .reader-controls-bar,
+html.dark-mode .toc-sidebar,
+html.dark-mode .article-panel,
+html.dark-mode .pdf-panel,
+html.dark-mode .quiz-stats-bar,
+html.dark-mode .q-card,
+html.dark-mode .nav-lesson-btn,
+html.dark-mode .inline-search-box,
+html.dark-mode .empty-state {
+  background: #162033;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+html.dark-mode .inline-search-box input,
+html.dark-mode .search-modal-header input,
+html.dark-mode .sync-input,
+html.dark-mode .auth-input {
+  background: #0f172a;
+  color: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+html.dark-mode .inline-search-box input::placeholder,
+html.dark-mode .search-modal-header input::placeholder,
+html.dark-mode .sync-input::placeholder,
+html.dark-mode .auth-input::placeholder {
+  color: #64748b;
+}
+
+/* Toolbar, Segmented Tabs & Buttons */
+html.dark-mode .segmented-control {
+  background: #0f172a;
+  border: 1px solid var(--border);
+}
+
+html.dark-mode .seg-btn {
+  color: #94a3b8;
+}
+
+html.dark-mode .seg-btn:hover {
+  color: #f1f5f9;
+}
+
+html.dark-mode .seg-btn.active {
+  background: #1e293b;
+  color: #c4b5fd;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.45);
+}
+
+html.dark-mode .action-btn,
+html.dark-mode .chip-filter {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+html.dark-mode .action-btn:hover,
+html.dark-mode .chip-filter:hover {
+  background: #273549;
+}
+
+html.dark-mode .action-btn.is-primary,
+html.dark-mode .chip-filter.active {
+  background: #5b42f3;
+  color: #ffffff;
+  border-color: #5b42f3;
+}
+
+html.dark-mode .pdf-toolbar {
+  background: #111a2e;
+  border-bottom-color: var(--border);
+  color: #cbd5e1;
+}
+
+html.dark-mode .toc-link:hover {
+  background: #1e293b;
+  color: #c4b5fd;
+}
+
+/* Quiz Options, Badges & Explanations */
+html.dark-mode .metric-pill {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+html.dark-mode .metric-pill.accent {
+  background: rgba(139, 123, 255, 0.2);
+  color: #c4b5fd;
+}
+
+html.dark-mode .metric-pill.good {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+}
+
+html.dark-mode .metric-pill.bad {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+
+html.dark-mode .q-number-badge {
+  background: rgba(139, 123, 255, 0.2);
+  color: #c4b5fd;
+}
+
+html.dark-mode .q-option-btn {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+html.dark-mode .q-option-btn:hover:not(:disabled) {
+  background: #1e293b;
+  border-color: #8b7bff;
+}
+
+html.dark-mode .q-opt-letter {
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+html.dark-mode .q-option-btn.opt-correct {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: #10b981;
+  color: #a7f3d0;
+}
+
+html.dark-mode .q-option-btn.opt-correct .q-opt-letter {
+  background: #059669;
+  color: #ffffff;
+}
+
+html.dark-mode .q-option-btn.opt-wrong {
+  background: rgba(244, 63, 94, 0.16);
+  border-color: #f43f5e;
+  color: #fecdd3;
+}
+
+html.dark-mode .q-option-btn.opt-wrong .q-opt-letter {
+  background: #e11d48;
+  color: #ffffff;
+}
+
+html.dark-mode .q-explain-box {
+  background: #111a2e;
+  border-color: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+html.dark-mode .q-quote-box {
+  background: rgba(139, 123, 255, 0.12);
+  border-left-color: #8b7bff;
+  color: #e2e8f0;
+}
+
+html.dark-mode .q-explain-toggle-btn {
+  background: #1e293b;
+  color: #c4b5fd;
+  border-color: rgba(139, 123, 255, 0.35);
+}
+
+html.dark-mode .q-image-card {
+  background: #0f172a;
+  border-color: var(--border);
+}
+
+html.dark-mode .quiz-finish-banner,
+html.dark-mode .mix-mode-card.active {
+  background: rgba(139, 123, 255, 0.14);
+  border-color: rgba(139, 123, 255, 0.45);
+}
+
+html.dark-mode .hist-missed-box {
+  background: #0f172a;
+  border-color: var(--border);
+}
+
+html.dark-mode .hist-missed-item {
+  background: #162033;
+  border-color: var(--border);
+  color: #e2e8f0;
+}
+
+html.dark-mode .hist-missed-ans {
+  color: #cbd5e1;
+}
+
+/* Modals, Auth Gate & Admin Panel */
+html.dark-mode .modal-card,
+html.dark-mode .auth-gate-card {
+  background: #162033;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+html.dark-mode .info-modal-head,
+html.dark-mode .search-modal-header {
+  background: #162033;
+  border-bottom-color: var(--border);
+}
+
+html.dark-mode .info-modal-body,
+html.dark-mode .progress-modal-body {
+  color: #cbd5e1;
+}
+
+html.dark-mode .icon-close-btn,
+html.dark-mode .modal-close-btn {
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+html.dark-mode .search-item:hover {
+  background: #1e293b;
+}
+
+html.dark-mode .admin-section,
+html.dark-mode .admin-user-row,
+html.dark-mode .admin-inline-expiry,
+html.dark-mode .sync-account-card,
+html.dark-mode .sync-stat-box,
+html.dark-mode .sync-expiry-banner,
+html.dark-mode .info-tip {
+  background: #0f172a;
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html.dark-mode .admin-user-row.is-expired-row {
+  background: rgba(244, 63, 94, 0.08);
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+html.dark-mode .admin-created-banner {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+}
+
+html.dark-mode .admin-cred-box {
+  background: #0b1120;
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+}
+
+html.dark-mode kbd {
+  background: #1e293b;
+  border-color: #475569;
+  color: #e2e8f0;
+}
+
+html.dark-mode .auth-gate {
+  background: radial-gradient(circle at top, #1e1b4b 0%, #0b1120 65%);
+}

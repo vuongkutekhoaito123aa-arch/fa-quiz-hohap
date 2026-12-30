@@ -3,14 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#5b42f3" />
+  <meta name="theme-color" id="meta-theme-color" content="#5b42f3" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Web Trắc Nghiệm — Y Dược Thái Bình</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261230f" />
+  <link rel="stylesheet" href="styles.css?v=20261230g" />
+  <script>
+    try {
+      if (localStorage.getItem("faquiz_theme_mode_v1") === '"dark"' || localStorage.getItem("faquiz_theme_mode_v1") === "dark") {
+        document.documentElement.classList.add("dark-mode");
+        var m = document.getElementById("meta-theme-color");
+        if (m) m.setAttribute("content", "#0b1120");
+      }
+    } catch (e) {}
+  </script>
 </head>
 <body class="is-auth-locked">
   <!-- Mandatory Full-Screen Login Gate (blocks app until authenticated) -->
@@ -143,6 +152,9 @@
         <button type="button" class="nav-pill-sync" id="open-sync-btn" title="Tài khoản, đổi mật khẩu &amp; đồng bộ đám mây">
           <span class="sync-dot" id="nav-sync-dot" aria-hidden="true"></span>
           <span id="nav-sync-label">TÀI KHOẢN</span>
+        </button>
+        <button type="button" class="theme-toggle-btn" id="toggle-theme-btn" title="Bật/tắt chế độ tối (Dark Mode)" aria-label="Chuyển giao diện Sáng / Tối">
+          <span id="theme-toggle-icon" aria-hidden="true">🌙</span>
         </button>
         <button type="button" class="avatar-btn" id="open-info-btn" title="Thông tin nguồn tài liệu">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -292,6 +304,6 @@
   <script src="data/sinhduc-quiz.js?v=20261229c"></script>
   <script src="data/cloud-sync.js?v=20261230b"></script>
   <script src="data/rewrite-pdfs.js?v=20261230a"></script>
-  <script src="app.js?v=20261230c"></script>
+  <script src="app.js?v=20261230g"></script>
 </body>
 </html>

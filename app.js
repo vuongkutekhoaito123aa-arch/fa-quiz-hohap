@@ -160,6 +160,7 @@
   const STORAGE_AUTOSCROLL_KEY = "faquiz_hohap_autoscroll_v1";
   const STORAGE_MIX_HISTORY_KEY = "faquiz_mix_history_v1";
   const STORAGE_YEAR_KEY = "faquiz_selected_year_v1";
+  const STORAGE_THEME_KEY = "faquiz_theme_mode_v1";
   const GP_AUDIT_MIGRATION_KEY = "faquiz_rm_old6docx_20261223h_done";
 
   function loadAndMigrateWrongBank() {
@@ -185,14 +186,16 @@
   }
 
   const savedYearInit = Number(loadJson(STORAGE_YEAR_KEY, 2));
+  const savedThemeInit = loadJson(STORAGE_THEME_KEY, "light") === "dark" ? "dark" : "light";
   const state = {
+    themeMode: savedThemeInit,
     selectedYear: ACADEMIC_YEARS.includes(savedYearInit) ? savedYearInit : 2,
     activeModuleId: "hohap",
     moduleTab: createModuleMap(() => "folders"),
     moduleQuery: createModuleMap(() => ""),
     folderTab: "lessons", // "lessons" | "quiz" | "retry"
     readerMode: "rewrite", // "rewrite" | "pdf" | "quiz" | "retry"
-    darkReader: false,
+    darkReader: savedThemeInit === "dark",
     fontSize: 15,
     autoScroll: true,
     completed: new Set(),
@@ -6781,6 +6784,36 @@
   progressModal.addEventListener("click", (e) => {
     if (e.target === progressModal) progressModal.classList.add("hidden");
   });
+
+  function applyThemeMode(mode) {
+    const isDark = mode === "dark";
+    state.themeMode = isDark ? "dark" : "light";
+    state.darkReader = isDark;
+    document.documentElement.classList.toggle("dark-mode", isDark);
+    const metaTheme = document.getElementById("meta-theme-color");
+    if (metaTheme) metaTheme.setAttribute("content", isDark ? "#0b1120" : "#5b42f3");
+    const iconEl = document.getElementById("theme-toggle-icon");
+    const btnEl = document.getElementById("toggle-theme-btn");
+    if (iconEl) iconEl.textContent = isDark ? "☀️" : "🌙";
+    if (btnEl) {
+      btnEl.title = isDark ? "Chuyển sang chế độ Sáng (Light Mode)" : "Chuyển sang chế độ Tối dịu mắt (Dark Mode)";
+    }
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, JSON.stringify(state.themeMode));
+    } catch {
+      // Ignore storage issues
+    }
+  }
+
+  const toggleThemeBtn = document.getElementById("toggle-theme-btn");
+  if (toggleThemeBtn) {
+    toggleThemeBtn.addEventListener("click", () => {
+      const next = state.themeMode === "dark" ? "light" : "dark";
+      applyThemeMode(next);
+      showToast(next === "dark" ? "🌙 Đã bật Chế độ tối dịu mắt" : "☀️ Đã chuyển về Chế độ sáng");
+    });
+  }
+  applyThemeMode(state.themeMode);
 
   document.getElementById("open-info-btn").addEventListener("click", () => {
     if (state.authSession) infoModal.classList.remove("hidden");
