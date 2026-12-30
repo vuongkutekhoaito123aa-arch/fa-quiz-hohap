@@ -656,6 +656,9 @@
   }
 
   function ensureLeakTopicsInitialized(modId) {
+    if (!state.mixExamByModule[modId]) {
+      state.mixExamByModule[modId] = createMixExamState();
+    }
     const mx = state.mixExamByModule[modId];
     if (!mx.leakTopicsInitialized) {
       getLeakTopicsSummary(modId).forEach((t) => mx.leakSelectedTopics.add(t.name));
@@ -5747,10 +5750,7 @@
       state.mixHistory = hasHist ? src.mixHistory.slice(0, 80) : [];
       state.autoScroll = typeof src.autoScroll === "boolean" ? src.autoScroll : true;
       state.quizSessions = {};
-      state.mixExamByModule = {
-        hohap: createMixExamState(),
-        tieuhoa: createMixExamState()
-      };
+      state.mixExamByModule = createModuleMap(() => createMixExamState());
     } else {
       if (!hasCompleted && !hasWrong && !hasHist && typeof src.autoScroll !== "boolean") {
         return false;
