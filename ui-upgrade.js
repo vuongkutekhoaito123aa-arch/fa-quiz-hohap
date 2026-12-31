@@ -460,8 +460,8 @@
   function setupCmdk() {
     const searchModal = document.getElementById("search-modal");
     const searchCard = searchModal && searchModal.querySelector(".search-modal-card");
-    const searchInput = document.getElementById("search-input");
-    const searchResults = document.getElementById("search-results");
+    const searchInput = document.getElementById("global-search-input");
+    const searchResults = document.getElementById("global-search-results");
     if (!searchModal || !searchCard || !searchInput || !searchResults) return;
 
     // Add Cmd+K visual badge to topbar search button
@@ -522,7 +522,7 @@
 
   function enhanceSearchResultsWithCmdk(query) {
     const bridge = window.__APP_BRIDGE__;
-    const searchResults = document.getElementById("search-results");
+    const searchResults = document.getElementById("global-search-results");
     if (!bridge || !searchResults) return;
 
     const q = (query || "").trim().toLowerCase();
@@ -632,7 +632,7 @@
     // Focus trap for open modals (Tab cycles inside visible .modal-card)
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Tab") return;
-      const openOverlay = document.querySelector(".modal-overlay:not(.hidden)");
+      const openOverlay = document.querySelector(".modal-backdrop:not(.hidden)");
       if (!openOverlay) return;
       const focusables = openOverlay.querySelectorAll(
         'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
