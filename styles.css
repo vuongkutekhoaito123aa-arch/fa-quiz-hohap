@@ -5720,6 +5720,18 @@ html.dark-mode .leak-size-btn {
   color: #e2e8f0;
 }
 
+html.dark-mode .leak-size-btn:hover {
+  border-color: #fb923c;
+  color: #fdba74;
+}
+
+html.dark-mode .leak-size-btn.active {
+  background: #ea580c;
+  border-color: #fb923c;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(234, 88, 12, 0.4);
+}
+
 html.dark-mode .q-diff-tag {
   background: rgba(99, 102, 241, 0.2);
   color: #c7d2fe;
