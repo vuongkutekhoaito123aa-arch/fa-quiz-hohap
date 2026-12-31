@@ -1558,6 +1558,13 @@
     }
 
     window.scrollTo({ top: 0, behavior: "instant" });
+    if (window.UIUpgrade) {
+      const subTab =
+        route.view === "mix-exam" && state.mixExamByModule[route.modId]
+          ? state.mixExamByModule[route.modId].subTab
+          : route.sub;
+      window.UIUpgrade.onViewRendered(root, { view: route.view, modId: route.modId, subTab });
+    }
   }
 
   function renderHome(root) {
@@ -2533,6 +2540,8 @@
                 </div>
               </div>
 
+              <div id="history-echarts-slot" data-mod-id="${mod.id}"></div>
+
               <section class="mix-section-card">
                 <div class="mix-section-head">
                   <div>
@@ -2828,6 +2837,8 @@
             </div>
             <div class="mix-groups-list">${groupsHtml}</div>
           </section>
+
+          <div id="mix-json-dropzone-slot"></div>
 
           <div class="mix-launch-bar">
             <div class="mix-launch-summary">
@@ -5272,6 +5283,7 @@
         navigate(`#lesson/${item.getAttribute("data-lesson-id")}`);
       });
     });
+    if (window.UIUpgrade) window.UIUpgrade.onSearchRendered(query);
   }
 
   // --------------------------------------------------------------------------
@@ -5364,6 +5376,7 @@
              </div>`
           : ""
       }
+      <div id="progress-echarts-slot"></div>
       ${moduleSectionsHtml}
     `;
 
@@ -5379,6 +5392,7 @@
     }
 
     progressModal.classList.remove("hidden");
+    if (window.UIUpgrade) window.UIUpgrade.onProgressOpened();
   }
 
   // --------------------------------------------------------------------------
@@ -6846,6 +6860,7 @@
     } catch {
       // Ignore storage issues
     }
+    if (window.UIUpgrade) window.UIUpgrade.onThemeChanged();
   }
 
   const toggleThemeBtn = document.getElementById("toggle-theme-btn");
@@ -6940,6 +6955,146 @@
   });
 
   window.addEventListener("hashchange", render);
+
+  window.__APP_BRIDGE__ = {
+    closeSearchModal,
+    getProgressChartData() {
+      return MODULES.map((mod) => {
+        const mLessons = (mod.data && mod.data.lessons) || [];
+        let quizCount = 0;
+        mLessons.forEach((l) => {
+          quizCount += ((mod.quiz && mod.quiz[l.id]) || []).length;
+        });
+        return {
+          id: mod.id,
+          name: mod.name,
+          done: mLessons.filter((l) => state.completed.has(l.id)).length,
+          total: mLessons.length,
+          quizCount,
+          wrongCount: getWrongQuestionsForModule(mod.id).length
+        };
+      });
+    },
+    getMixHistoryData(modId) {
+      return {
+        hist: getModuleMixHistory(modId),
+        weakLessons: computeWeakLessonHistoryStats(modId).lessons
+      };
+    },
+    launchCustomQuiz(title, questions) {
+      const root = document.getElementById("app-root");
+      if (!root) return;
+      root.innerHTML = `
+        <div class="breadcrumb">
+          <a href="#home">Trang chủ</a><span>›</span>
+          <span>📂 Đề JSON nhập nhanh</span>
+        </div>
+        <section class="hohap-hero" style="margin-bottom:18px;">
+          <div class="hohap-hero-content">
+            <span class="hohap-eyebrow">DROPZONE IMPORT • LUYỆN THI NGAY</span>
+            <h1>📂 ${escapeHtml(title)}</h1>
+            <p>Đề trắc nghiệm được đọc trực tiếp từ file JSON trên máy bạn (${questions.length} câu hỏi, không làm thay đổi dữ liệu gốc).</p>
+          </div>
+          <div class="hohap-stats">
+            <div class="stat-chip"><strong>${questions.length}</strong><span>Câu hỏi</span></div>
+          </div>
+        </section>
+        <div id="custom-dz-quiz-workspace"></div>
+      `;
+      const ws = document.getElementById("custom-dz-quiz-workspace");
+      renderQuizWorkspace(ws, {
+        scopeKey: `dz_custom_${Date.now()}`,
+        title: `Luyện đề JSON: ${title}`,
+        questions,
+        isRetry: false,
+        showLessonFilter: false,
+        onWrongChanged: () => {}
+      });
+      if (window.UIUpgrade) window.UIUpgrade.onViewRendered(root, { view: "custom-dz" });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    getQuickActions() {
+      const curMod = getModule(state.activeModuleId);
+      const isDark = state.themeMode === "dark";
+      const list = [
+        {
+          id: "toggle-theme",
+          icon: isDark ? "☀️" : "🌙",
+          title: isDark ? "Chuyển sang Chế độ Sáng (Light Mode)" : "Chuyển sang Chế độ Tối (Dark Mode)",
+          sub: "Thay đổi giao diện sáng / tối ngay lập tức",
+          keywords: "dark mode light sáng tối theme giao diện",
+          run: () => applyThemeMode(isDark ? "light" : "dark")
+        },
+        {
+          id: "open-mix",
+          icon: "⚙️",
+          title: `Mở Trộn đề thi thử (${curMod.name})`,
+          sub: "Chọn bài & tạo đề Giữa HP / Cuối HP hoặc kéo thả file JSON",
+          keywords: "trộn đề thi thử mix exam dropzone json",
+          run: () => navigate(`#mix-exam-${curMod.id}`)
+        },
+        {
+          id: "open-leak",
+          icon: "🔥",
+          title: `Mở Làm đề Leak (${curMod.name})`,
+          sub: "Ôn nhanh các câu hỏi đề leak sát phòng thi",
+          keywords: "đề leak ôn thi tủ phòng thi",
+          run: () => navigate(`#mix-exam-${curMod.id}/leak`)
+        },
+        {
+          id: "open-history",
+          icon: "📈",
+          title: `Xem Lịch sử thi & Biểu đồ ECharts (${curMod.name})`,
+          sub: "Phân tích xu hướng điểm số và bài hay sai/quên",
+          keywords: "lịch sử điểm biểu đồ echarts thống kê history",
+          run: () => navigate(`#mix-exam-${curMod.id}/history`)
+        },
+        {
+          id: "open-progress",
+          icon: "📊",
+          title: "Mở bảng Tiến độ & Biểu đồ toàn khóa",
+          sub: "Xem tiến độ học tập tất cả các module bằng ECharts",
+          keywords: "tiến độ progress biểu đồ tổng quan",
+          run: () => openProgressModal()
+        },
+        {
+          id: "year-2",
+          icon: "🎓",
+          title: "Chuyển sang Năm 2 (Hô Hấp, Tiêu Hóa, Nội Tiết, Sinh Dục)",
+          sub: "Lọc danh sách module thuộc Năm học 2",
+          keywords: "năm 2 hô hấp tiêu hóa nội tiết sinh dục",
+          run: () => {
+            state.selectedYear = 2;
+            updateYearSelectorUI();
+            navigate("#home");
+          }
+        },
+        {
+          id: "year-3",
+          icon: "🎓",
+          title: "Chuyển sang Năm 3 (Dịch tễ – XSTK)",
+          sub: "Lọc danh sách module thuộc Năm học 3",
+          keywords: "năm 3 dịch tễ xstk xác suất thống kê",
+          run: () => {
+            state.selectedYear = 3;
+            updateYearSelectorUI();
+            navigate("#home");
+          }
+        }
+      ];
+      if (state.authSession && state.authSession.user && state.authSession.user.role === "admin") {
+        list.push({
+          id: "open-admin",
+          icon: "👑",
+          title: "Mở bảng Quản trị tài khoản (Admin)",
+          sub: "Tạo tài khoản mới và gia hạn thời gian sử dụng",
+          keywords: "admin quản trị tài khoản gia hạn",
+          run: () => openAdminModal()
+        });
+      }
+      return list;
+    }
+  };
 
   updateTopBadges();
   updateYearSelectorUI();
