@@ -172,11 +172,11 @@ html.dark-mode .magic-spotlight::after {
   }
 }
 
-.modal-overlay:not(.hidden) {
+.modal-backdrop:not(.hidden) {
   animation: radix-overlay-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.modal-overlay:not(.hidden) .modal-card {
+.modal-backdrop:not(.hidden) .modal-card {
   animation: radix-content-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
@@ -444,8 +444,8 @@ html.dark-mode .ui-dropzone-preview {
   .magic-border-beam::before {
     animation: none;
   }
-  .modal-overlay:not(.hidden),
-  .modal-overlay:not(.hidden) .modal-card {
+  .modal-backdrop:not(.hidden),
+  .modal-backdrop:not(.hidden) .modal-card {
     animation: none;
   }
 }
