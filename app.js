@@ -1515,9 +1515,8 @@
     } else if (route.view === "module") {
       const mid = route.modId;
       if (route.sub === "retry") state.moduleTab[mid] = "retry";
-      else if (route.sub === "exams") state.moduleTab[mid] = "exams";
       else if (route.sub === "all") state.moduleTab[mid] = "all";
-      else if ((state.moduleTab[mid] === "retry" || state.moduleTab[mid] === "exams") && !route.sub) {
+      else if ((state.moduleTab[mid] === "retry" || state.moduleTab[mid] === "exams") || route.sub === "exams") {
         state.moduleTab[mid] = "folders";
       }
       renderModuleView(root, mid);
@@ -1709,9 +1708,6 @@
                 </button>`
               : ""
           }
-          <button type="button" class="seg-btn ${activeTab === "exams" ? "active" : ""}" data-tab="exams">
-            📝 Đề ôn tập (${examTabCount})
-          </button>
           <button type="button" class="seg-btn is-retry-tab ${activeTab === "retry" ? "active" : ""}" data-tab="retry">
             🔁 Làm lại quiz sai (${wrongList.length})
           </button>
