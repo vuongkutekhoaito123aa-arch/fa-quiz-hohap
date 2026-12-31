@@ -1,0 +1,464 @@
+/* ==========================================================================
+   UI UPGRADE LAYER
+   Magic UI (Spotlight, Border Beam, Shimmer, Dot Grid, Blur Fade)
+   + Radix Primitives (Dialog Motion, Tooltips, Focus Rings)
+   + cmdk (Global Command Palette)
+   + ECharts Containers + Drag-and-Drop JSON Dropzone
+   ========================================================================== */
+
+/* 1. Magic UI — Subtle Dot Grid Atmosphere on Heroes & Auth Gate */
+.home-hero,
+.hohap-hero,
+.auth-gate {
+  position: relative;
+}
+
+.home-hero::before,
+.hohap-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1px);
+  background-size: 20px 20px;
+  mask-image: radial-gradient(ellipse 75% 75% at 50% 35%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 75% 75% at 50% 35%, #000 35%, transparent 100%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.home-hero > *,
+.hohap-hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 2. Magic UI — Cursor-Tracking Magic Spotlight Card */
+.magic-spotlight {
+  position: relative;
+  overflow: hidden;
+  --mx: 50%;
+  --my: 50%;
+  --spot-alpha: 0;
+}
+
+.magic-spotlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--spot-alpha);
+  transition: opacity 0.28s ease;
+  background: radial-gradient(
+    260px circle at var(--mx) var(--my),
+    rgba(124, 58, 237, 0.13),
+    rgba(56, 189, 248, 0.06) 45%,
+    transparent 75%
+  );
+  z-index: 2;
+}
+
+html.dark-mode .magic-spotlight::after {
+  background: radial-gradient(
+    280px circle at var(--mx) var(--my),
+    rgba(129, 140, 248, 0.22),
+    rgba(56, 189, 248, 0.09) 45%,
+    transparent 75%
+  );
+}
+
+/* Keep subject cards' own text/icons crisp above spotlight */
+.subject-card.magic-spotlight::after {
+  background: radial-gradient(
+    260px circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.22),
+    transparent 70%
+  );
+}
+
+/* 3. Magic UI — Animated Border Beam on Featured Cards */
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes magic-beam-spin {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+
+.magic-border-beam {
+  position: relative;
+}
+
+.magic-border-beam::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    transparent 265deg,
+    #818cf8 305deg,
+    #38bdf8 335deg,
+    #c084fc 355deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: magic-beam-spin 5.5s linear infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* 4. Magic UI — Shimmer Sweep on Primary CTA Buttons */
+.mix-start-btn,
+.auth-submit-btn,
+.nav-pill-admin {
+  position: relative;
+  overflow: hidden;
+}
+
+.mix-start-btn::after,
+.auth-submit-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 65%;
+  height: 100%;
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 100%
+  );
+  transform: skewX(-20deg);
+  transition: left 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.mix-start-btn:hover:not(:disabled)::after,
+.auth-submit-btn:hover:not(:disabled)::after {
+  left: 145%;
+}
+
+/* 5. Radix Primitives — Smooth Spring Dialog Motion & Focus Accessibility */
+@keyframes radix-overlay-in {
+  from {
+    opacity: 0;
+    backdrop-filter: blur(0px);
+  }
+  to {
+    opacity: 1;
+    backdrop-filter: blur(6px);
+  }
+}
+
+@keyframes radix-content-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-overlay:not(.hidden) {
+  animation: radix-overlay-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.modal-overlay:not(.hidden) .modal-card {
+  animation: radix-content-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Accessible focus-visible ring (Radix style) */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
+/* Radix-style Floating Tooltip */
+.ui-tooltip-bubble {
+  position: fixed;
+  z-index: 9999;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #f8fafc;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow: 0 10px 25px rgba(2, 6, 23, 0.35);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+  transition: opacity 0.14s ease, transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+  white-space: nowrap;
+}
+
+.ui-tooltip-bubble.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* 6. cmdk — Global Command Palette Styling */
+.cmdk-kbd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: rgba(91, 66, 243, 0.12);
+  color: #5b42f3;
+  border: 1px solid rgba(91, 66, 243, 0.22);
+}
+
+html.dark-mode .cmdk-kbd-pill {
+  background: rgba(129, 140, 248, 0.18);
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.32);
+}
+
+.cmdk-group-label {
+  padding: 8px 14px 5px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.search-item.cmdk-active {
+  background: rgba(91, 66, 243, 0.1) !important;
+  border-color: rgba(91, 66, 243, 0.35) !important;
+}
+
+html.dark-mode .search-item.cmdk-active {
+  background: rgba(129, 140, 248, 0.18) !important;
+  border-color: rgba(129, 140, 248, 0.45) !important;
+}
+
+.cmdk-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(91, 66, 243, 0.1);
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+html.dark-mode .cmdk-action-icon {
+  background: rgba(129, 140, 248, 0.18);
+}
+
+.cmdk-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: rgba(248, 250, 252, 0.8);
+  flex-wrap: wrap;
+}
+
+html.dark-mode .cmdk-footer {
+  background: rgba(11, 17, 32, 0.72);
+  border-top-color: rgba(148, 163, 184, 0.18);
+}
+
+.cmdk-footer-hints {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 7. Apache ECharts — Analytics Cards */
+.echarts-panel {
+  background: var(--surface, #ffffff);
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+html.dark-mode .echarts-panel {
+  background: #131b2e;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.echarts-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.echarts-panel-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.echarts-panel-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.echarts-canvas {
+  width: 100%;
+  height: 240px;
+}
+
+.echarts-canvas-sm {
+  width: 100%;
+  height: 185px;
+}
+
+.echarts-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.echarts-gauge-wrap {
+  width: 132px;
+  height: 122px;
+  flex-shrink: 0;
+}
+
+/* 8. React-Dropzone Style — Drag & Drop JSON Quiz Importer */
+.ui-dropzone-card {
+  margin-top: 16px;
+  border: 2px dashed rgba(91, 66, 243, 0.35);
+  border-radius: 16px;
+  padding: 20px;
+  background: linear-gradient(135deg, rgba(91, 66, 243, 0.04) 0%, rgba(56, 189, 248, 0.04) 100%);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+html.dark-mode .ui-dropzone-card {
+  background: linear-gradient(135deg, rgba(91, 66, 243, 0.1) 0%, rgba(14, 165, 233, 0.08) 100%);
+  border-color: rgba(129, 140, 248, 0.42);
+}
+
+.ui-dropzone-card:hover,
+.ui-dropzone-card.is-dragover {
+  border-color: #6366f1;
+  background: rgba(91, 66, 243, 0.1);
+  transform: translateY(-1px);
+}
+
+html.dark-mode .ui-dropzone-card:hover,
+html.dark-mode .ui-dropzone-card.is-dragover {
+  border-color: #818cf8;
+  background: rgba(99, 102, 241, 0.2);
+}
+
+.ui-dropzone-icon {
+  font-size: 30px;
+  margin-bottom: 6px;
+  display: inline-block;
+}
+
+.ui-dropzone-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.ui-dropzone-desc {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.ui-dropzone-preview {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  text-align: left;
+}
+
+html.dark-mode .ui-dropzone-preview {
+  background: #182238;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.ui-dropzone-file-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ui-dropzone-file-meta strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.ui-dropzone-file-meta span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .magic-border-beam::before {
+    animation: none;
+  }
+  .modal-overlay:not(.hidden),
+  .modal-overlay:not(.hidden) .modal-card {
+    animation: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .cmdk-kbd-pill {
+    display: none;
+  }
+  .echarts-canvas {
+    height: 210px;
+  }
+  .echarts-gauge-wrap {
+    width: 112px;
+    height: 105px;
+  }
+}
