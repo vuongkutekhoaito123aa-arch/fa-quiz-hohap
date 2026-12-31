@@ -5577,3 +5577,181 @@ html.dark-mode kbd {
 html.dark-mode .auth-gate {
   background: radial-gradient(circle at top, #1e1b4b 0%, #0b1120 65%);
 }
+
+/* ============================================================
+   DARK MODE POLISH — MIX EXAM, LEAK EXAM, RESULTS & BADGES
+   ============================================================ */
+html.dark-mode .mix-folder-group {
+  background: #131b2e;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+html.dark-mode .mix-folder-group-head {
+  background: #1a243d;
+  border-bottom-color: rgba(148, 163, 184, 0.18);
+}
+
+html.dark-mode .mix-folder-group-title {
+  color: #f1f5f9;
+}
+
+html.dark-mode .mix-group-toggle-btn {
+  background: rgba(129, 140, 248, 0.18);
+  color: #c7d2fe;
+}
+
+html.dark-mode .mix-group-toggle-btn:hover {
+  background: rgba(129, 140, 248, 0.3);
+  color: #ffffff;
+}
+
+html.dark-mode .mix-lesson-check {
+  background: #182238;
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+html.dark-mode .mix-lesson-check:hover {
+  background: #1e2a45;
+  border-color: rgba(129, 140, 248, 0.55);
+}
+
+html.dark-mode .mix-lesson-check.is-checked {
+  background: rgba(91, 66, 243, 0.22);
+  border-color: #818cf8;
+}
+
+html.dark-mode .mix-lesson-check-title {
+  color: #f1f5f9;
+}
+
+html.dark-mode .mix-lesson-check-meta,
+html.dark-mode .mix-mode-meta {
+  color: #94a3b8;
+}
+
+html.dark-mode .mix-mode-card.is-hard.active {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.65);
+}
+
+html.dark-mode .mix-diff-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+html.dark-mode .mix-launch-bar {
+  background: rgba(15, 23, 42, 0.94);
+  border-color: rgba(129, 140, 248, 0.45);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+
+html.dark-mode .mix-launch-warn {
+  color: #fbbf24 !important;
+}
+
+html.dark-mode .mix-exam-notice {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(99, 102, 241, 0.18) 100%);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+}
+
+html.dark-mode .mix-nav-panel {
+  background: #131b2e;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+html.dark-mode .mix-nav-btn {
+  background: #1e293b;
+  border-color: rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+html.dark-mode .mix-nav-btn:hover {
+  background: rgba(129, 140, 248, 0.25);
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+html.dark-mode .mix-submit-footer {
+  background: linear-gradient(135deg, #131b2e 0%, #1e1b4b 100%);
+  border-color: rgba(129, 140, 248, 0.35);
+}
+
+html.dark-mode .result-kpi-card {
+  background: #131b2e;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+html.dark-mode .result-breakdown-box {
+  background: #182238;
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+html.dark-mode .confirm-stat-pill {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+html.dark-mode .leak-intro-banner {
+  background: linear-gradient(135deg, rgba(234, 88, 12, 0.18) 0%, rgba(220, 38, 38, 0.16) 60%, rgba(234, 179, 8, 0.14) 100%);
+  border-color: rgba(251, 146, 60, 0.38);
+  color: #f1f5f9;
+}
+
+html.dark-mode .leak-topic-check {
+  background: #182238;
+  border-color: rgba(148, 163, 184, 0.22);
+  color: #f1f5f9;
+}
+
+html.dark-mode .leak-topic-check:hover {
+  background: #232035;
+  border-color: rgba(251, 146, 60, 0.55);
+}
+
+html.dark-mode .leak-topic-check.is-checked {
+  background: rgba(234, 88, 12, 0.22);
+  border-color: #fb923c;
+}
+
+html.dark-mode .leak-size-btn {
+  background: #182238;
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+}
+
+html.dark-mode .q-diff-tag {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+}
+
+html.dark-mode .q-leak-badge {
+  background: rgba(234, 88, 12, 0.22);
+  color: #fdba74;
+}
+
+html.dark-mode .q-theory-badge {
+  background: rgba(14, 165, 233, 0.2);
+  color: #7dd3fc;
+}
+
+html.dark-mode .weak-lesson-row {
+  background: #182238;
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+html.dark-mode .weak-pill.is-wrong {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+html.dark-mode .weak-pill.is-blank {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+}
+
+html.dark-mode .expiry-pill {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.35);
+}
