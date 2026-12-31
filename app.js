@@ -6260,7 +6260,7 @@
           <strong>✓ ${escapeHtml(adm.lastCreatedCred.actionLabel)}</strong>
           <div class="admin-cred-box">
             <div>🌐 Link web: <code>${escapeHtml(siteUrl)}</code></div>
-            <div>👤 Tên đăng nhập: <strong>${escapeHtml(adm.lastCreatedCred.username)}</strong> (${escapeHtml(adm.lastCreatedCred.displayName)})</div>
+            <div>👤 Tên đăng nhập: <strong>${escapeHtml(adm.lastCreatedCred.username)}</strong></div>
             <div>🔑 Mật khẩu: <strong>${escapeHtml(adm.lastCreatedCred.password)}</strong></div>
             ${adm.lastCreatedCred.expiryLabel ? `<div>⏱ Thời hạn: <strong>${escapeHtml(adm.lastCreatedCred.expiryLabel)}</strong></div>` : ""}
           </div>
